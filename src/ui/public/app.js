@@ -95,7 +95,7 @@ async function boot() {
 function applySession(session) {
 	$("session-badge").textContent = "Local session";
 	$("session-badge").className = "badge ok";
-	$("root-line").textContent = `Downloads: ${session.root}`;
+	$("root-line").textContent = `Downloads: ${session.rootDisplay ?? session.root}`;
 	show($("auth-card"), false);
 	show($("search-card"));
 	$("conflict").value = session.conflict === "skip" ? "skip" : "rename";
@@ -285,7 +285,7 @@ $("plan-button").addEventListener("click", async () => {
 });
 
 function renderPlan(plan) {
-	$("plan-root").textContent = plan.root;
+	$("plan-root").textContent = plan.rootDisplay ?? plan.root;
 	$("plan-summary").textContent = `${plan.summary.download} to download, ${plan.summary.skipped} skipped${
 		plan.summary.blocked > 0 ? `, ${plan.summary.blocked} blocked` : ""
 	}`;

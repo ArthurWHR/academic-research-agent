@@ -78,7 +78,7 @@ export {
 	DEFAULT_PROVIDER_ID,
 	DEFAULT_SYSTEM_PROMPT,
 } from "./agent.ts";
-export { loadConfig, type AppConfig } from "./config.ts";
+export { displayPath, loadConfig, type AppConfig } from "./config.ts";
 export type {
 	DownloadAction,
 	DownloadCandidate,

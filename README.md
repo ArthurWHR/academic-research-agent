@@ -128,7 +128,7 @@ npm ci
 | `RESEARCH_MODEL` | per provider | Model used by `npm run agent`; defaults to `claude-sonnet-5-5` for Anthropic, `deepseek-flash` for DeepSeek |
 | `ANTHROPIC_API_KEY` | unset | Needed only when `RESEARCH_PROVIDER=anthropic` |
 | `DEEPSEEK_API_KEY` | unset | Needed only when `RESEARCH_PROVIDER=deepseek` |
-| `RESEARCH_DOWNLOAD_ROOT` | `~/Downloads/papers` | Download root; the UI only accepts subdirectories |
+| `RESEARCH_DOWNLOAD_ROOT` | `./downloads` | Download root, relative to the directory where `npm run ui` starts; the UI only accepts subdirectories |
 | `RESEARCH_DOWNLOAD_CONCURRENCY` | `2` | Total concurrent downloads (1-8) |
 | `RESEARCH_DOWNLOAD_MAX_BYTES` | `104857600` | Per-file limit (100 MB) |
 | `RESEARCH_DOWNLOAD_TIMEOUT_MS` | `60000` | Total per-attempt timeout |

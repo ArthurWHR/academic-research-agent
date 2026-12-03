@@ -10,6 +10,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AppConfig } from "../config.ts";
+import { displayPath } from "../config.ts";
 import type {
 	DownloadCandidate,
 	DownloadEvent,
@@ -216,6 +217,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 			sendJson(response, 200, {
 				authenticated: true,
 				root: options.downloads.root,
+				rootDisplay: displayPath(options.downloads.root),
 				defaultLimit: options.config.defaultLimit,
 				conflict: options.config.downloadConflict,
 				maxBytes: options.config.downloadMaxBytes,
@@ -811,6 +813,7 @@ function planView(plan: DownloadPlan): unknown {
 	return {
 		planId: plan.id,
 		root: plan.root,
+		rootDisplay: displayPath(plan.root),
 		subdir: plan.subdir,
 		conflict: plan.conflict,
 		force: plan.force,

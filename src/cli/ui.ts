@@ -2,7 +2,7 @@
 
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
-import { loadConfig } from "../config.ts";
+import { displayPath, loadConfig } from "../config.ts";
 import { NodePdfFetcher } from "../download/fetch-pdf.ts";
 import { cleanupStaleParts } from "../download/maintenance.ts";
 import { DownloadManifest } from "../download/manifest.ts";
@@ -51,7 +51,7 @@ const url = `${server.url}#token=${encodeURIComponent(server.token)}`;
 console.log("");
 console.log("Academic research UI");
 console.log(`  ${url}`);
-console.log(`  downloads: ${config.downloadRoot}`);
+console.log(`  downloads: ${displayPath(config.downloadRoot)}`);
 console.log("  Press Ctrl+C to stop.");
 console.log("");
 

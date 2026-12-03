@@ -49,7 +49,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 		defaultLimit: intEnv(env.RESEARCH_DEFAULT_LIMIT, DEFAULT_SEARCH_LIMIT, 1, MAX_SEARCH_LIMIT),
 		downloadRoot:
 			downloadRoot === undefined || downloadRoot.length === 0
-				? path.join(os.homedir(), "Downloads", "papers")
+				? path.resolve("downloads")
 				: path.resolve(expandHome(downloadRoot)),
 		downloadConcurrency: intEnv(env.RESEARCH_DOWNLOAD_CONCURRENCY, 2, 1, 8),
 		downloadMaxBytes: intEnv(
@@ -85,4 +85,18 @@ function expandHome(value: string): string {
 		return path.join(os.homedir(), value.slice(2));
 	}
 	return value;
+}
+
+/**
+ * Render a configured path back to the user. Paths inside the working directory are shown as
+ * `./relative/path`; paths elsewhere stay absolute.
+ */
+export function displayPath(absolutePath: string, cwd: string = process.cwd()): string {
+	const absolute = path.resolve(absolutePath);
+	const relative = path.relative(cwd, absolute);
+	if (relative.length === 0) return ".";
+	if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+		return absolute;
+	}
+	return `./${relative.split(path.sep).join("/")}`;
 }

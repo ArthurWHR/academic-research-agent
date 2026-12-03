@@ -128,7 +128,7 @@ npm ci
 | `RESEARCH_MODEL` | 按 provider | `npm run agent` 使用的模型；Anthropic 默认 `claude-sonnet-5-5`，DeepSeek 默认 `deepseek-flash` |
 | `ANTHROPIC_API_KEY` | 未设置 | 仅当 `RESEARCH_PROVIDER=anthropic` 时需要 |
 | `DEEPSEEK_API_KEY` | 未设置 | 仅当 `RESEARCH_PROVIDER=deepseek` 时需要 |
-| `RESEARCH_DOWNLOAD_ROOT` | `~/Downloads/papers` | 下载根目录；UI 只接受子目录 |
+| `RESEARCH_DOWNLOAD_ROOT` | `./downloads` | 下载根目录，相对于运行 `npm run ui` 的目录；UI 只接受子目录 |
 | `RESEARCH_DOWNLOAD_CONCURRENCY` | `2` | 总并发下载数（1-8） |
 | `RESEARCH_DOWNLOAD_MAX_BYTES` | `104857600` | 单文件上限（100 MB） |
 | `RESEARCH_DOWNLOAD_TIMEOUT_MS` | `60000` | 单次尝试总超时 |

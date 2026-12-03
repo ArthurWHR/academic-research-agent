@@ -1,12 +1,12 @@
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadConfig } from "../src/config.ts";
+import { displayPath, loadConfig } from "../src/config.ts";
 
 describe("loadConfig", () => {
 	it("uses portable defaults without an environment", () => {
 		const config = loadConfig({});
-		expect(config.downloadRoot).toBe(path.join(os.homedir(), "Downloads", "papers"));
+		expect(config.downloadRoot).toBe(path.resolve("downloads"));
 		expect(config.downloadConcurrency).toBe(2);
 		expect(config.downloadConflict).toBe("rename");
 		expect(config.uiPort).toBe(4317);
@@ -38,5 +38,17 @@ describe("loadConfig", () => {
 		expect(config.downloadConcurrency).toBe(8);
 		expect(config.downloadMaxBytes).toBe(1024);
 		expect(config.uiPort).toBe(1024);
+	});
+});
+
+describe("displayPath", () => {
+	it("renders paths under the working directory as relative", () => {
+		expect(displayPath(path.resolve("downloads"))).toBe("./downloads");
+		expect(displayPath(path.resolve("."))).toBe(".");
+	});
+
+	it("keeps paths outside the working directory absolute", () => {
+		const outside = path.join(path.parse(process.cwd()).root, "somewhere", "papers");
+		expect(displayPath(outside)).toBe(path.resolve(outside));
 	});
 });
