@@ -1,0 +1,56 @@
+{
+	"total": 137,
+	"offset": 0,
+	"next": 2,
+	"data": [
+		{
+			"paperId": "abc123",
+			"title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+			"abstract": "We explore a general-purpose fine-tuning recipe for retrieval-augmented generation.",
+			"authors": [
+				{ "authorId": "1", "name": "Patrick Lewis" },
+				{ "authorId": "2", "name": "Ethan Perez" }
+			],
+			"year": 2020,
+			"venue": "NeurIPS",
+			"publicationDate": "2020-05-22",
+			"externalIds": {
+				"DOI": "10.48550/arXiv.2005.11401",
+				"ArXiv": "2005.11401",
+				"PubMed": null
+			},
+			"openAccessPdf": {
+				"url": "https://example.org/rag.pdf",
+				"status": "GREEN",
+				"license": "CC BY 4.0"
+			},
+			"citationCount": 12345,
+			"referenceCount": 80,
+			"influentialCitationCount": 900,
+			"isOpenAccess": true,
+			"fieldsOfStudy": ["Computer Science"],
+			"url": "https://www.semanticscholar.org/paper/abc123"
+		},
+		{
+			"paperId": "def456",
+			"title": "A Second Paper Without Open Access",
+			"abstract": null,
+			"authors": [{ "authorId": null, "name": "Grace Hopper" }],
+			"year": 1999,
+			"venue": null,
+			"publicationDate": null,
+			"externalIds": {
+				"DOI": "10.1000/second",
+				"ArXiv": null,
+				"PubMed": "123456"
+			},
+			"openAccessPdf": null,
+			"citationCount": 5,
+			"referenceCount": null,
+			"influentialCitationCount": 0,
+			"isOpenAccess": false,
+			"fieldsOfStudy": null,
+			"url": null
+		}
+	]
+}

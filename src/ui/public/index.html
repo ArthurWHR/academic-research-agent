@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="color-scheme" content="light dark" />
+		<title>Academic Research Agent</title>
+		<link rel="stylesheet" href="/styles.css" />
+		<script src="/app.js" defer></script>
+	</head>
+	<body>
+		<header class="topbar">
+			<div>
+				<h1>Academic Research</h1>
+				<p id="root-line" class="muted">Search, select and download open-access PDFs.</p>
+			</div>
+			<span id="session-badge" class="badge">checking…</span>
+		</header>
+
+		<main>
+			<section id="auth-card" class="card hidden">
+				<h2>Sign in</h2>
+				<p>
+					Open the link printed by <code>npm run ui</code>. It contains the startup token
+					this page exchanges for a local session.
+				</p>
+				<p id="auth-message" class="muted"></p>
+			</section>
+
+			<section id="search-card" class="card hidden">
+				<form id="search-form">
+					<div class="field wide">
+						<label for="query">Search</label>
+						<input
+							id="query"
+							name="query"
+							type="search"
+							placeholder="e.g. retrieval augmented generation"
+							autocomplete="off"
+							required
+							maxlength="500"
+						/>
+					</div>
+					<div class="field">
+						<label for="limit">Results</label>
+						<input id="limit" name="limit" type="number" min="1" max="100" value="10" />
+					</div>
+					<div class="field">
+						<label for="year-from">Year from</label>
+						<input id="year-from" name="yearFrom" type="number" min="1900" max="2100" placeholder="any" />
+					</div>
+					<div class="field">
+						<label for="year-to">Year to</label>
+						<input id="year-to" name="yearTo" type="number" min="1900" max="2100" placeholder="any" />
+					</div>
+					<div class="field">
+						<label for="sort">Sort</label>
+						<select id="sort" name="sort">
+							<option value="relevance">Relevance</option>
+							<option value="citationCount">Citations</option>
+							<option value="publicationDate">Publication date</option>
+						</select>
+					</div>
+					<div class="field checkbox">
+						<label>
+							<input id="open-access" name="openAccessOnly" type="checkbox" />
+							Open access only
+						</label>
+					</div>
+					<div class="field submit">
+						<button id="search-button" type="submit">Search</button>
+						<span id="search-status" class="muted" role="status"></span>
+					</div>
+				</form>
+			</section>
+
+			<section id="results-section" class="hidden">
+				<div class="section-head">
+					<h2>Results</h2>
+					<div id="result-meta" class="muted"></div>
+				</div>
+				<div id="search-errors"></div>
+				<div id="results" class="results"></div>
+			</section>
+
+			<section id="download-bar" class="download-bar hidden">
+				<div class="download-options">
+					<div class="field">
+						<label for="subdir">Subdirectory</label>
+						<input id="subdir" name="subdir" type="text" placeholder="optional, e.g. 2024/rag" maxlength="200" />
+					</div>
+					<div class="field">
+						<label for="conflict">If a file exists</label>
+						<select id="conflict" name="conflict">
+							<option value="rename">Rename</option>
+							<option value="skip">Skip</option>
+						</select>
+					</div>
+					<div class="field checkbox">
+						<label>
+							<input id="force" name="force" type="checkbox" />
+							Re-download existing
+						</label>
+					</div>
+				</div>
+				<div class="download-actions">
+					<span id="selected-count" class="muted">0 selected</span>
+					<button id="plan-button" type="button" disabled>Review download plan</button>
+				</div>
+			</section>
+
+			<section id="plan-section" class="card hidden">
+				<div class="section-head">
+					<h2>Download plan</h2>
+					<span id="plan-summary" class="muted"></span>
+				</div>
+				<p class="muted">
+					Files are written under <code id="plan-root"></code>. Nothing has been downloaded yet.
+				</p>
+				<div id="plan-items" class="plan-items"></div>
+				<div class="actions">
+					<button id="confirm-button" type="button">Download selected</button>
+					<button id="dismiss-plan" type="button" class="secondary">Cancel</button>
+				</div>
+			</section>
+
+			<section id="progress-section" class="card hidden">
+				<div class="section-head">
+					<h2>Downloads</h2>
+					<span id="progress-summary" class="muted"></span>
+				</div>
+				<div id="progress-items" class="progress-items"></div>
+				<div class="actions">
+					<button id="cancel-button" type="button" class="secondary">Cancel remaining</button>
+				</div>
+			</section>
+		</main>
+
+		<footer>
+			<p class="muted">
+				Local tool. Downloads only the open-access candidates you select; no PDF is parsed or
+				uploaded.
+			</p>
+		</footer>
+	</body>
+</html>

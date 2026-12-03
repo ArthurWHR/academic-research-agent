@@ -1,0 +1,99 @@
+{
+	"meta": {
+		"count": 42,
+		"page": 1,
+		"per_page": 200
+	},
+	"results": [
+		{
+			"id": "https://openalex.org/W123",
+			"doi": "https://doi.org/10.1234/ABC",
+			"title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+			"display_name": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+			"publication_year": 2020,
+			"publication_date": "2020-05-22",
+			"primary_location": {
+				"landing_page_url": "https://arxiv.org/abs/2005.11401",
+				"pdf_url": "https://arxiv.org/pdf/2005.11401.pdf",
+				"license": "cc-by",
+				"source": {
+					"display_name": "NeurIPS"
+				}
+			},
+			"best_oa_location": {
+				"landing_page_url": "https://arxiv.org/abs/2005.11401",
+				"pdf_url": "https://arxiv.org/pdf/2005.11401.pdf",
+				"license": "cc-by",
+				"source": {
+					"display_name": "NeurIPS"
+				}
+			},
+			"open_access": {
+				"is_oa": true,
+				"oa_url": "https://arxiv.org/pdf/2005.11401.pdf"
+			},
+			"authorships": [
+				{
+					"author": {
+						"id": "https://openalex.org/A1",
+						"display_name": "Patrick Lewis"
+					}
+				},
+				{
+					"author": {
+						"id": "https://openalex.org/A2",
+						"display_name": "Ethan Perez"
+					}
+				}
+			],
+			"cited_by_count": 12345,
+			"referenced_works_count": 80,
+			"abstract_inverted_index": {
+				"We": [0],
+				"explore": [1],
+				"retrieval": [2],
+				"augmented": [3],
+				"generation": [4]
+			},
+			"topics": [
+				{
+					"display_name": "Question Answering",
+					"field": {
+						"display_name": "Computer Science"
+					}
+				}
+			],
+			"ids": {
+				"doi": "https://doi.org/10.1234/ABC",
+				"pmid": "https://pubmed.ncbi.nlm.nih.gov/123456"
+			}
+		},
+		{
+			"id": "https://openalex.org/W456",
+			"doi": null,
+			"title": "A Second Paper Without a DOI",
+			"display_name": null,
+			"publication_year": 1999,
+			"publication_date": null,
+			"primary_location": null,
+			"best_oa_location": null,
+			"open_access": {
+				"is_oa": false,
+				"oa_url": null
+			},
+			"authorships": [
+				{
+					"author": {
+						"id": null,
+						"display_name": "Grace Hopper"
+					}
+				}
+			],
+			"cited_by_count": 5,
+			"referenced_works_count": null,
+			"abstract_inverted_index": null,
+			"topics": null,
+			"ids": null
+		}
+	]
+}

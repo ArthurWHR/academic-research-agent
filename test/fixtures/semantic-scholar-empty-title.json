@@ -1,0 +1,20 @@
+{
+	"total": 2,
+	"offset": 0,
+	"data": [
+		{
+			"paperId": "empty-title",
+			"title": "   ",
+			"authors": [],
+			"externalIds": {},
+			"openAccessPdf": null
+		},
+		{
+			"paperId": "ok-title",
+			"title": "A Real Paper Title",
+			"authors": [{ "name": "Ada Lovelace" }],
+			"externalIds": { "DOI": "10.1000/ok" },
+			"openAccessPdf": null
+		}
+	]
+}

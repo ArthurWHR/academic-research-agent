@@ -1,0 +1,32 @@
+{
+	"name": "academic-research-agent",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "Modular academic research agent built on pi-agent-core. Paper search and explicit PDF download.",
+	"engines": {
+		"node": ">=22.19.0"
+	},
+	"scripts": {
+		"build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
+		"typecheck": "tsc --noEmit",
+		"test": "vitest --run",
+		"test:watch": "vitest",
+		"presearch": "npm run build",
+		"search": "node --env-file-if-exists=.env.local dist/src/cli/search.js",
+		"preagent": "npm run build",
+		"agent": "node --env-file-if-exists=.env.local dist/src/cli/agent.js",
+		"preui": "npm run build",
+		"ui": "node --env-file-if-exists=.env.local dist/src/cli/ui.js"
+	},
+	"dependencies": {
+		"@earendil-works/pi-agent-core": "1.5.2",
+		"@earendil-works/pi-ai": "1.5.2",
+		"@earendil-works/pi-schema": "1.5.2"
+	},
+	"devDependencies": {
+		"@types/node": "22.19.19",
+		"typescript": "7.0.2",
+		"vitest": "4.1.12"
+	}
+}
