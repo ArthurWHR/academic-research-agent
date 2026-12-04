@@ -21,6 +21,7 @@ export {
 	normalizeArxivId,
 	normalizeDoi,
 	normalizeTitle,
+	identifiersFromPaperKey,
 	paperDedupKeys,
 	paperKey,
 	titleSlug,
@@ -64,6 +65,15 @@ export {
 	type HttpGetOptions,
 	type HttpResponse,
 } from "./transport/http.ts";
+export {
+	installProxyFromEnv,
+	proxyFromEnv,
+	proxyFromWindowsRegistry,
+	redactProxyUrl,
+	systemProxyFromWindows,
+	type ProxySettings,
+	type WindowsProxy,
+} from "./transport/proxy.ts";
 export {
 	PAPER_SEARCH_TOOL_NAME,
 	PaperSearchParameters,
@@ -133,6 +143,7 @@ export {
 	isBlockedAddress,
 	normalizeUrlKey,
 	resolvePinnedAddress,
+	resolvePinnedAddresses,
 	validateTargetUrl,
 	type PinnedAddress,
 	type UrlGuardOptions,
@@ -142,3 +153,141 @@ export {
 	type UiServerHandle,
 	type UiServerOptions,
 } from "./ui/server.ts";
+export type { LibraryDocumentInfo, LibraryFileInfo, LibraryItem } from "./domain/library.ts";
+export type { Chunk, ChunkDraft } from "./domain/chunk.ts";
+export type {
+	Document,
+	DocumentError,
+	DocumentPage,
+	DocumentPageDraft,
+	DocumentSection,
+	DocumentStatus,
+	ParsedDocument,
+	SectionDraft,
+} from "./domain/document.ts";
+export type {
+	CreateTaskInput,
+	TaskKind,
+	TaskRecord,
+	TaskStatus,
+} from "./domain/task.ts";
+export type {
+	CreateSearchSnapshotInput,
+	PersistedCandidate,
+	SearchSnapshot,
+} from "./domain/search-snapshot.ts";
+export {
+	IN_MEMORY_DATABASE,
+	openDatabase,
+	withTransaction,
+	type OpenDatabaseOptions,
+} from "./store/database.ts";
+export { latestSchemaVersion, migrate, type Migration } from "./store/migrations.ts";
+export { PaperRepository, type StoredPaper } from "./store/paper-repository.ts";
+export { FileRepository, type FileRecord, type RecordFileInput } from "./store/file-repository.ts";
+export {
+	LibraryRepository,
+	type AddLibraryItemOptions,
+} from "./store/library-repository.ts";
+export {
+	DEFAULT_SEARCH_SNAPSHOT_TTL_MS,
+	SearchRepository,
+} from "./store/search-repository.ts";
+export { TaskRepository, type TaskFilter } from "./store/task-repository.ts";
+export {
+	DocumentRepository,
+	type MarkDocumentFailedInput,
+	type MarkDocumentRunningInput,
+	type ReplaceDocumentInput,
+} from "./store/document-repository.ts";
+export {
+	createRepositories,
+	openStore,
+	type Repositories,
+	type ResearchStore,
+} from "./store/store.ts";
+export { importManifest, type ManifestImportResult } from "./store/manifest-import.ts";
+export {
+	LibraryService,
+	type EnsurePaperInput,
+	type LibraryServiceOptions,
+	type RegisterDownloadInput,
+	type RegisterUploadInput,
+} from "./library/library-service.ts";
+export {
+	CHUNKER_VERSION,
+	ParseService,
+	type ParseFileOptions,
+	type ParseServiceOptions,
+} from "./parse/parse-service.ts";
+export {
+	chunkDocument,
+	type ChunkOptions,
+} from "./parse/chunker.ts";
+export {
+	DEFAULT_MAX_PAGES,
+	PdfParseError,
+	type ParsedLine,
+	type ParsedPage,
+	type ParsedPdf,
+	type PdfParseErrorCode,
+	type PdfParseInput,
+	type PdfParser,
+} from "./parse/parser.ts";
+export { UNPDF_PARSER_ID, UNPDF_PARSER_VERSION } from "./parse/constants.ts";
+export { UnpdfParser } from "./parse/unpdf-parser.ts";
+export { WorkerPdfParser } from "./parse/worker-parser.ts";
+export {
+	TaskRunner,
+	type TaskContext,
+	type TaskHandler,
+	type TaskRunnerOptions,
+} from "./tasks/task-runner.ts";
+export type {
+	KnowledgeBase,
+	KnowledgeBaseDetail,
+	KnowledgeBasePaper,
+	KnowledgeBasePaperState,
+	KnowledgeBaseSummary,
+} from "./domain/knowledge-base.ts";
+export type {
+	RetrievalHit,
+	RetrievalMetrics,
+	RetrievalQuery,
+	RetrievalResult,
+	VectorScanMetrics,
+} from "./domain/retrieval.ts";
+export { KnowledgeBaseRepository } from "./store/knowledge-base-repository.ts";
+export { EmbeddingRepository } from "./store/embedding-repository.ts";
+export { RetrievalRepository } from "./store/retrieval-repository.ts";
+export {
+	EmbeddingError,
+	embeddingModelKey,
+	normalizeEmbeddingEndpoint,
+	normalizeVector,
+	type EmbeddingErrorCode,
+	type EmbeddingModelKeyInput,
+	type EmbeddingOptions,
+	type EmbeddingProvider,
+} from "./embedding/provider.ts";
+export { OpenAICompatibleEmbeddingProvider } from "./embedding/openai-compatible.ts";
+export { createEmbeddingProvider } from "./embedding/factory.ts";
+export {
+	DEFAULT_KNOWLEDGE_BASE_NAME,
+	KnowledgeBaseError,
+	KnowledgeBaseService,
+	type AddPapersResult,
+	type KnowledgeBaseServiceOptions,
+	type ReindexResult,
+} from "./knowledge/knowledge-base-service.ts";
+export {
+	IndexError,
+	IndexService,
+	type IndexPaperInput,
+	type IndexProgress,
+	type IndexResult,
+	type IndexServiceOptions,
+} from "./rag/index-service.ts";
+export { HybridRetriever, type HybridRetrieverOptions } from "./rag/hybrid-retriever.ts";
+export { buildFtsMatch } from "./rag/fts-query.ts";
+export { reciprocalRankFusion } from "./rag/rrf.ts";

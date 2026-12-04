@@ -28,6 +28,31 @@ describe("FetchHttpClient", () => {
 		expect(sleeps).toEqual([2000]);
 	});
 
+	it("fails fast instead of sleeping through a long Retry-After", async () => {
+		let calls = 0;
+		const sleeps: number[] = [];
+		const client = new FetchHttpClient({
+			fetch: (async () => {
+				calls++;
+				return new Response("busy", {
+					status: 429,
+					headers: { "retry-after": "120" },
+				});
+			}) as typeof fetch,
+			maxAttempts: 3,
+			sleep: async (ms) => {
+				sleeps.push(ms);
+			},
+		});
+
+		await expect(client.get("https://example.test")).rejects.toMatchObject({
+			status: 429,
+			retryAfterMs: 120_000,
+		});
+		expect(calls).toBe(1);
+		expect(sleeps).toEqual([]);
+	});
+
 	it("does not retry a 400", async () => {
 		let calls = 0;
 		const client = new FetchHttpClient({

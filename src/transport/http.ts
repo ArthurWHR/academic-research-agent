@@ -30,8 +30,12 @@ export interface FetchHttpClientOptions {
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_ATTEMPTS = 3;
 const DEFAULT_MAX_BODY_BYTES = 8 * 1024 * 1024;
-const MAX_RETRY_DELAY_MS = 30_000;
+// Beyond this wait there is no point retrying in an interactive request: the server has told us it
+// will keep rejecting us. Surface the rate limit immediately (with Retry-After) instead of hanging.
+const MAX_RETRY_DELAY_MS = 5_000;
 const BASE_RETRY_DELAY_MS = 250;
+/** Sanity bound for a server-provided wait; only used for reporting, never for sleeping this long. */
+const MAX_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
 
 export class HttpError extends Error {
 	readonly status: number;
@@ -84,6 +88,11 @@ export class FetchHttpClient implements HttpClient {
 				return response;
 			}
 			const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
+			// A long Retry-After means the next attempt would also be rejected. Fail now so the
+			// caller (and the UI) gets a typed rate-limit error instead of a silent minute-long wait.
+			if (retryAfterMs !== undefined && retryAfterMs > MAX_RETRY_DELAY_MS) {
+				throw new HttpError(response.status, response.body, retryAfterMs);
+			}
 			if (attempt >= maxAttempts) {
 				throw new HttpError(response.status, response.body, retryAfterMs);
 			}
@@ -166,11 +175,11 @@ function parseRetryAfter(value: string | null): number | undefined {
 	if (value === null || value.trim().length === 0) return undefined;
 	const seconds = Number(value);
 	if (Number.isFinite(seconds)) {
-		return Math.max(0, Math.min(seconds * 1000, MAX_RETRY_DELAY_MS));
+		return Math.max(0, Math.min(seconds * 1000, MAX_RETRY_AFTER_MS));
 	}
 	const date = Date.parse(value);
 	if (Number.isNaN(date)) return undefined;
-	return Math.max(0, Math.min(date - Date.now(), MAX_RETRY_DELAY_MS));
+	return Math.max(0, Math.min(date - Date.now(), MAX_RETRY_AFTER_MS));
 }
 
 function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {

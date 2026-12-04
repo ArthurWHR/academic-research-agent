@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-A modular academic research agent built on top of Pi. It implements **phase 1: paper search** and **phase 2: explicit PDF download**. PDF parsing is deliberately out of scope and will be added as a separate slice.
+A modular academic research workspace built on top of Pi. The core workflow is **local-first**: upload your own PDFs, then let the agent parse, chunk, embed and index them into a personal library. Academic search and open-access download remain available as an auxiliary path.
 
 The project lives outside the Pi monorepo on purpose: it consumes published `@earendil-works/*` packages and keeps its own release, checks, and dependency policy.
 
@@ -16,16 +16,23 @@ Implemented:
 - A `paper_search` tool for `@earendil-works/pi-agent-core`.
 - A minimal agent assembly and three CLI entry points.
 - A `DownloadService` that plans, validates and executes an approved batch of PDF downloads.
-- A local Web UI for search, candidate selection, subdirectory choice, progress and PDF preview.
+- A local Web UI with a Cursor-style sidebar: Dashboard, My Library, Search Papers and Collections.
+- Multi-file local PDF upload with magic-byte validation, SHA-256 deduplication, automatic parse/chunk/embed/index, and a built-in **My Library** index; search is the secondary entry point.
+- A SQLite store (`./data/research.db`) for papers, downloaded files, library items, persisted search snapshots and task state; the Phase 2 manifest is imported once on first run.
+- A Library view listing downloaded papers with file metadata and a soft-remove action.
+- PDF parsing with `unpdf`: page-preserving text extraction, heuristic section detection, and section-aware chunks stored in `documents / document_pages / sections / chunks` with FTS5.
+- Knowledge bases with many-to-many membership, OpenAI-compatible embeddings, per-paper indexing tasks, and hybrid BM25 + vector retrieval fused with RRF; without an embedding key the same bases run keyword-only.
+- A small in-process task runner that parses in a worker thread and indexes embeddings; parse and index status are visible and retryable.
 - URL safety checks (private addresses, redirects, DNS pinning), bounded streaming, PDF magic-byte validation, atomic placement, and a JSONL manifest.
 - Offline tests: fake providers, recorded fixtures, injected HTTP, a local fake HTTP server, and no network.
 
 Not implemented:
 
-- PDF parsing or full-text extraction.
-- Embeddings, vector search, or RAG.
-- Caching, background indexing, or resumable downloads.
-- Remote access, multi-user accounts, or a model-facing download tool.
+- Answer generation and citation rendering over retrieved passages (Phase 5).
+- OCR for scanned PDFs; those are reported as `no_text`.
+- ANN vector indexes; retrieval currently scans vectors in SQLite and logs scan counts and timings.
+- Caching or resumable downloads.
+- Remote access, multi-user accounts, or a model-facing knowledge-base tool.
 
 ## Architecture
 
@@ -62,8 +69,43 @@ src/download/        PDF download
   service.ts           planning, dedupe, conflicts, execution, events
 
 src/ui/              local Web UI
-  server.ts            loopback server, token auth, API, SSE, file serving
-  public/              zero-build HTML/CSS/JS
+  server.ts            loopback server, token auth, API, SSE, upload endpoint, file serving
+  public/              zero-build sidebar + workspace HTML/CSS/JS
+
+src/store/           persistence
+  database.ts          SQLite connection and nested transactions
+  migrations.ts        ordered schema migrations
+  *-repository.ts      papers, files, library, searches, tasks, documents, chunks,
+                       knowledge bases, embeddings, retrieval
+  manifest-import.ts   one-time Phase 2 manifest import
+
+src/library/         library use cases
+  library-service.ts   register papers/files/uploads, list, soft remove, index hooks
+
+src/parse/           PDF parsing and chunking
+  parser.ts            PdfParser contract and typed errors
+  unpdf-parser.ts      unpdf/pdf.js adapter with page and heading extraction
+  chunker.ts           page- and section-aware chunking
+  parse-service.ts     read file, parse, chunk, persist
+  parse-worker.ts      worker-thread entry
+  worker-parser.ts     main-thread worker wrapper
+
+src/tasks/           in-process durable task runner
+  task-runner.ts       queue, concurrency, cancellation, restart recovery
+
+src/embedding/       embedding port and OpenAI-compatible adapter
+  provider.ts          EmbeddingProvider, canonical model key, endpoint normalization
+  openai-compatible.ts /embeddings client with batching, retries and validation
+  factory.ts           provider wiring (missing config -> keyword-only mode)
+
+src/knowledge/       knowledge base use cases
+  knowledge-base-service.ts  membership, states, add/remove, reindex, built-in My Library
+
+src/rag/             retrieval and indexing
+  index-service.ts     batch embeddings for the active document, stale-write guard
+  hybrid-retriever.ts  BM25 + vector scan, RRF fusion, citation-ready hits, scan metrics
+  fts-query.ts         safe FTS5 MATCH construction
+  rrf.ts               reciprocal rank fusion
 
 src/domain/          pure data
   paper.ts             Paper, Author, Identifiers, PdfCandidate
@@ -72,9 +114,16 @@ src/domain/          pure data
   pdf.ts               PDF URL normalization for duplicate detection
   download.ts          download plan, result and error types
   download-path.ts     filename, subdirectory and root containment rules
+  document.ts          document versions, sections and parse status
+  chunk.ts             chunk drafts and persisted chunks
+  task.ts              durable task kinds, statuses and payloads
+  search-snapshot.ts   persisted search results and candidate ids
+  knowledge-base.ts    knowledge base and index states
+  retrieval.ts         retrieval hits and scan metrics
 
 src/transport/       infrastructure
   http.ts              fetch injection, timeout, bounded body, retries (search JSON only)
+  proxy.ts             standard proxy env + Windows Internet Settings discovery
 
 src/config.ts        environment parsing
 src/agent.ts         pi-agent-core assembly
@@ -89,7 +138,7 @@ Why the split:
 - `tools` only validates arguments and formats output; it contains no search logic.
 - `transport` owns retries and timeouts for search JSON; providers map HTTP failures to typed `ProviderError`s.
 - `download` is a separate port/adapter: planning is pure, execution streams bytes, and the UI only sends candidate ids.
-- `ui` is an adapter over search and download; it never accepts URLs or filesystem paths from the browser.
+- `ui` is an adapter over search, download and library: it never accepts URLs or filesystem paths from the browser; uploads carry bytes and a filename header, and all storage paths are derived server-side.
 
 See [docs/phase2-download.md](docs/phase2-download.md) for the download threat model, failure matrix, and API. See [NOTES.md](NOTES.md) for a handover note covering design patterns, implicit ordering assumptions, provider configuration, and known rough edges.
 
@@ -119,35 +168,69 @@ npm ci
 | --- | --- | --- |
 | `OPENALEX_BASE_URL` | `https://api.openalex.org` | Override for a proxy or test server |
 | `OPENALEX_MAILTO` | unset | Contact email for the OpenAlex polite pool; optional |
+| `OPENALEX_API_KEY` | unset | OpenAlex key with its own daily budget; strongly recommended in 2026 |
 | `SEMANTIC_SCHOLAR_API_KEY` | unset | Enables Semantic Scholar as a second source |
 | `SEMANTIC_SCHOLAR_BASE_URL` | `https://api.semanticscholar.org` | Override for a proxy or test server |
 | `RESEARCH_HTTP_TIMEOUT_MS` | `15000` | Per-attempt timeout |
 | `RESEARCH_HTTP_MAX_ATTEMPTS` | `3` | Retries for 429/5xx and network failures |
 | `RESEARCH_DEFAULT_LIMIT` | `10` | Default results per search |
+| `HTTPS_PROXY` / `HTTP_PROXY` | unset | Outbound proxy for search APIs and PDF downloads; `NO_PROXY` is honored |
+| `RESEARCH_USE_SYSTEM_PROXY` | `1` on Windows | Follow the Windows Internet Settings proxy when no proxy variables are set |
 | `RESEARCH_PROVIDER` | `anthropic` | Provider used by `npm run agent`: `anthropic` or `deepseek` |
 | `RESEARCH_MODEL` | per provider | Model used by `npm run agent`; defaults to `claude-sonnet-5-5` for Anthropic, `deepseek-flash` for DeepSeek |
 | `ANTHROPIC_API_KEY` | unset | Needed only when `RESEARCH_PROVIDER=anthropic` |
 | `DEEPSEEK_API_KEY` | unset | Needed only when `RESEARCH_PROVIDER=deepseek` |
 | `RESEARCH_DOWNLOAD_ROOT` | `./downloads` | Download root, relative to the directory where `npm run ui` starts; the UI only accepts subdirectories |
 | `RESEARCH_DOWNLOAD_CONCURRENCY` | `2` | Total concurrent downloads (1-8) |
-| `RESEARCH_DOWNLOAD_MAX_BYTES` | `104857600` | Per-file limit (100 MB) |
+| `RESEARCH_DOWNLOAD_MAX_BYTES` | `104857600` | Per-file limit (100 MB); also caps local PDF uploads |
 | `RESEARCH_DOWNLOAD_TIMEOUT_MS` | `60000` | Total per-attempt timeout |
 | `RESEARCH_DOWNLOAD_IDLE_TIMEOUT_MS` | `15000` | Idle read timeout |
 | `RESEARCH_DOWNLOAD_CONFLICT` | `rename` | `rename` or `skip` when a destination exists |
+| `RESEARCH_DATA_DIR` | `./data` | Local data directory for the SQLite database |
+| `RESEARCH_DB_PATH` | `<dataDir>/research.db` | Override the database file |
+| `RESEARCH_PARSE_MAX_PAGES` | `500` | Reject PDFs above this page count; scanned PDFs are reported, not OCR'd |
+| `RESEARCH_EMBEDDING_BASE_URL` | unset | OpenAI-compatible base URL, e.g. `https://api.openai.com/v1`; unset = keyword-only |
+| `RESEARCH_EMBEDDING_MODEL` | unset | Embedding model id, required with the base URL |
+| `RESEARCH_EMBEDDING_API_KEY` | unset | Bearer token; optional for local servers |
+| `RESEARCH_EMBEDDING_DIMENSIONS` | auto | Expected vector size; mismatches are rejected |
+| `RESEARCH_EMBEDDING_BATCH_SIZE` | `16` | Chunks per embeddings request |
+| `RESEARCH_EMBEDDING_TIMEOUT_MS` | `30000` | Per-request timeout |
+| `RESEARCH_EMBEDDING_MAX_ATTEMPTS` | `3` | Retries for 429/5xx/timeouts |
 | `RESEARCH_UI_PORT` | `4317` | Local UI port; the server binds `127.0.0.1` only |
 
 Put these in `.env.local` at the repository root. It is git-ignored and loaded automatically by `npm run agent`, `npm run search`, and `npm run ui`; `.env.example` is the committed template. Shell variables set explicitly take precedence over the file.
 
 ## Providers
 
-- **OpenAlex** is always enabled and needs no key. It returns DOIs, OpenAlex IDs, PubMed IDs, reconstructed abstracts, citation counts, topics, and open-access PDF links. `OPENALEX_MAILTO` moves requests into its polite pool.
+- **OpenAlex** is always enabled and needs no key. It returns DOIs, OpenAlex IDs, PubMed IDs, reconstructed abstracts, citation counts, topics, and open-access PDF links. `OPENALEX_MAILTO` moves requests into its polite pool. Since 2026 OpenAlex charges a shared daily budget to unkeyed callers (per network IP), which commonly surfaces as HTTP 429; set `OPENALEX_API_KEY` from <https://openalex.org/settings/api> to get a separate daily budget.
 - **Semantic Scholar** is added only when `SEMANTIC_SCHOLAR_API_KEY` is set. It enriches OpenAlex records through DOI/arXiv de-duplication. Without a key its shared pool returns 429 frequently, so it stays off by default.
 
 Provider failures never fail the whole search. If Semantic Scholar is enabled and fails, OpenAlex results still come back with a typed error listed alongside them.
 
+For interactive searches the HTTP client gives up immediately when a server asks for a wait longer than 5 seconds instead of retrying into the same rate limit, and the UI server enforces a 30-second overall deadline. The page therefore always leaves the "Searching…" state and reports the typed error (for example `openalex (rate_limited)`).
+
+## Local-first workflow
+
+The primary entry point is upload, not search:
+
+```
+choose/drop PDFs → POST /api/uploads → validate %PDF- and SHA-256
+  → <downloadRoot>/uploads/<sha256>.pdf → manifest + Library
+  → parse worker → section-aware chunks → FTS5
+  → optional embeddings → built-in My Library index
+```
+
+- Files are stored by content hash, so re-uploading the same bytes is idempotent. The original filename becomes the paper title.
+- Parsing and chunking run automatically. Chunks target ~3,200 characters, never cross section boundaries, keep page ranges and section paths, and carry up to 400 characters of overlap. Details: [chunker.ts](src/parse/chunker.ts).
+- Every Library paper is added to the built-in **My Library** knowledge base, including papers downloaded from search. Removing a paper from the Library removes it from this index but keeps files, chunks, vectors and other collections.
+- Embeddings are optional. With `RESEARCH_EMBEDDING_BASE_URL` + `RESEARCH_EMBEDDING_MODEL` the pipeline calls an OpenAI-compatible `/embeddings` endpoint and retrieval becomes hybrid. Without them the same index runs keyword-only. Local servers need no key; hosted services usually need `RESEARCH_EMBEDDING_API_KEY`.
+- Vectors are keyed by canonical endpoint + model + dimensions, so changing the model creates a separate index instead of mixing vectors.
+
+The design and data model are in [docs/phase4-rag.md](docs/phase4-rag.md).
+
 ## Run
 
-Search without a model or any API key (OpenAlex):
+Search without a model key (OpenAlex works without a key, but `OPENALEX_API_KEY` is recommended):
 
 ```bash
 npm run search -- "retrieval augmented generation" --limit 5
@@ -178,7 +261,21 @@ npm run ui
 npm run ui -- --no-open
 ```
 
-The terminal prints a loopback URL with a startup token in its fragment. Open it, search, tick the PDF candidates you want, choose an optional subdirectory, review the server-built plan, and confirm. Downloads never start until that confirmation. Files land under `RESEARCH_DOWNLOAD_ROOT`; the page can preview a finished file in a new tab. The UI binds `127.0.0.1` only and requires the printed token.
+The terminal prints a loopback URL with a startup token in its fragment. Open it to enter the workspace. The sidebar switches between Dashboard, My Library, Search Papers and Collections; the language selector in the sidebar switches the interface between English and 中文, and the choice is remembered.
+
+**My Library is the core path.** Choose or drag several PDFs at once. Each file is checked for the `%PDF-` magic bytes, stored by SHA-256 under `<downloadRoot>/uploads/`, registered as a paper (title from the filename), added to the built-in **My Library** index, and queued for parsing. Parsing runs in a worker thread, then chunking, embedding and indexing follow automatically. Duplicate bytes resolve to the same paper and file. `Reparse` queues the same file again; scanned PDFs without an extractable text layer are reported, not silently indexed.
+
+**Search Papers is the auxiliary path.** Search, tick PDF candidates, choose an optional subdirectory, review the server-built plan, and confirm. Downloads never start until that confirmation. Completed downloads also enter My Library and are parsed/indexed automatically.
+
+Every paper in My Library is searchable from the Library page. Retrieval fuses FTS5 BM25 with vector cosine via RRF; hits show the paper, page range, section path, original passage and a PDF link at `#page=N`. Without embedding configuration the built-in index runs in keyword-only mode. Retrieval metrics are logged and returned by the API.
+
+**Collections** are additional knowledge bases. Create one, add papers from My Library, and watch each row move through `Pending / Partial / Indexed / No parsed PDF`; `Reindex` forces the current model to recompute. Collections are subsets: a paper can be in several, and vectors are shared. The built-in My Library index cannot be deleted. Index failures appear in the Collections page via `GET /api/tasks?kind=index`.
+
+Each vector scan logs `[retrieval] vectors scanned=… scored=… skipped=… candidates=… duration=…ms`, and the same metrics are returned by the retrieval API. This is the evidence for deciding whether an ANN index is needed later.
+
+The first run imports an existing `<downloadRoot>/.manifest.jsonl` into SQLite. After that the database is the query source; the manifest remains an append-only export/audit file.
+
+Outbound requests use `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` when set. On Windows, if no proxy variables are set, the app follows the system proxy from Internet Settings, so downloads take the same network route as the browser. The startup banner prints the proxy in use; set `RESEARCH_USE_SYSTEM_PROXY=0` to force direct connections.
 
 ## Download semantics
 
@@ -214,7 +311,9 @@ The service, tool, and agent do not change.
 
 ## Next slices
 
-Phase 3, parsing, will add a `PaperParser` that accepts local bytes or a path and returns a `ParsedPaper`. It can consume `<root>/.manifest.jsonl` and does not need to change the search or download contracts.
+Phase 5 adds answer generation with validated citations over the retrieval hits: evidence sufficiency checks, per-claim citations, and the research chat entry. `HybridRetriever` already returns chunk ids, original text, page ranges, section paths and file ids, so citations can be rendered without another storage pass. The workspace already reserves a **Research Chat** page for it.
+
+Optional follow-ups: OCR for scanned PDFs, configurable chunk sizes, resumable uploads, and an ANN/`sqlite-vec` adapter once scan metrics justify it.
 
 ## Testing
 
@@ -224,6 +323,6 @@ npm run typecheck
 npm run build
 ```
 
-Tests use `FakeProvider`, a fake `HttpClient`, recorded OpenAlex and Semantic Scholar fixtures, injected `fetch`, a fake `PdfFetcher`, and a local HTTP server for download behavior. No test performs a real network request. Live smoke testing is intentionally not part of the default suite.
+Tests use `FakeProvider`, a fake `HttpClient`, recorded OpenAlex and Semantic Scholar fixtures, injected `fetch`, a fake `PdfFetcher`, a local HTTP server for download behavior and uploads, and `pdf-lib`-generated PDFs for parsing. No test performs a real network request. Live smoke testing is intentionally not part of the default suite.
 
 `vitest.config.ts` selects the `vmForks` pool because Node 26.14 with Vitest 4.1.12 fails to initialize the threads/forks pools ("failed to find the current suite"). The tests themselves are pool-independent.

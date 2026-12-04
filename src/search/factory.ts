@@ -2,7 +2,7 @@
 
 import type { AppConfig } from "../config.ts";
 import { FetchHttpClient, type HttpClient } from "../transport/http.ts";
-import { OpenAlexProvider } from "./providers/openalex.ts";
+import { OPENALEX_ID, OpenAlexProvider } from "./providers/openalex.ts";
 import {
 	SEMANTIC_SCHOLAR_ID,
 	SemanticScholarProvider,
@@ -24,6 +24,8 @@ export function createSearchService(
 			...(config.openAlexMailto === undefined ? {} : { mailto: config.openAlexMailto }),
 		}),
 	];
+	const apiKeys: Record<string, string> = {};
+	if (config.openAlexApiKey !== undefined) apiKeys[OPENALEX_ID] = config.openAlexApiKey;
 	// Semantic Scholar is an optional second source. Without a key it is usually rate limited by
 	// the shared pool, so it only joins when a key is configured.
 	if (config.semanticScholarApiKey !== undefined) {
@@ -33,12 +35,11 @@ export function createSearchService(
 				priority: 1,
 			}),
 		);
+		apiKeys[SEMANTIC_SCHOLAR_ID] = config.semanticScholarApiKey;
 	}
 	return new SearchService({
 		providers,
 		http,
-		...(config.semanticScholarApiKey === undefined
-			? {}
-			: { apiKeys: { [SEMANTIC_SCHOLAR_ID]: config.semanticScholarApiKey } }),
+		...(Object.keys(apiKeys).length === 0 ? {} : { apiKeys }),
 	});
 }

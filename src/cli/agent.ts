@@ -5,6 +5,9 @@
 import { createResearchAgent } from "../agent.ts";
 import { loadConfig } from "../config.ts";
 import { createSearchService } from "../search/factory.ts";
+import { installProxyFromEnv } from "../transport/proxy.ts";
+
+installProxyFromEnv();
 
 const prompt = process.argv.slice(2).join(" ").trim();
 if (prompt.length === 0) {

@@ -53,6 +53,7 @@ const OpenAlexIds = obj(
 	{
 		doi: opt(nullable(str())),
 		pmid: opt(nullable(str())),
+		arxiv: opt(nullable(str())),
 	},
 	{ open: true },
 );
@@ -75,6 +76,7 @@ const OpenAlexWork = obj(
 		publication_date: opt(nullable(str())),
 		primary_location: opt(nullable(OpenAlexLocation)),
 		best_oa_location: opt(nullable(OpenAlexLocation)),
+		locations: opt(nullable(arr(OpenAlexLocation))),
 		open_access: opt(nullable(OpenAlexOpenAccess)),
 		authorships: opt(nullable(arr(OpenAlexAuthorship))),
 		cited_by_count: opt(nullable(int())),

@@ -3,7 +3,7 @@
 	"version": "0.1.0",
 	"private": true,
 	"type": "module",
-	"description": "Modular academic research agent built on pi-agent-core. Paper search and explicit PDF download.",
+	"description": "Modular academic research agent built on pi-agent-core. Paper search, explicit PDF download, library, PDF parsing and hybrid knowledge-base retrieval.",
 	"engines": {
 		"node": ">=22.19.0"
 	},
@@ -22,10 +22,12 @@
 	"dependencies": {
 		"@earendil-works/pi-agent-core": "1.5.2",
 		"@earendil-works/pi-ai": "1.5.2",
-		"@earendil-works/pi-schema": "1.5.2"
+		"@earendil-works/pi-schema": "1.5.2",
+		"unpdf": "2.2.3"
 	},
 	"devDependencies": {
 		"@types/node": "22.19.19",
+		"pdf-lib": "1.17.1",
 		"typescript": "7.0.2",
 		"vitest": "4.1.12"
 	}

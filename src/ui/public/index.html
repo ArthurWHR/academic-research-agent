@@ -9,138 +9,430 @@
 		<script src="/app.js" defer></script>
 	</head>
 	<body>
-		<header class="topbar">
-			<div>
-				<h1>Academic Research</h1>
-				<p id="root-line" class="muted">Search, select and download open-access PDFs.</p>
-			</div>
-			<span id="session-badge" class="badge">checking…</span>
-		</header>
-
-		<main>
-			<section id="auth-card" class="card hidden">
-				<h2>Sign in</h2>
-				<p>
-					Open the link printed by <code>npm run ui</code>. It contains the startup token
-					this page exchanges for a local session.
-				</p>
-				<p id="auth-message" class="muted"></p>
-			</section>
-
-			<section id="search-card" class="card hidden">
-				<form id="search-form">
-					<div class="field wide">
-						<label for="query">Search</label>
-						<input
-							id="query"
-							name="query"
-							type="search"
-							placeholder="e.g. retrieval augmented generation"
-							autocomplete="off"
-							required
-							maxlength="500"
-						/>
-					</div>
-					<div class="field">
-						<label for="limit">Results</label>
-						<input id="limit" name="limit" type="number" min="1" max="100" value="10" />
-					</div>
-					<div class="field">
-						<label for="year-from">Year from</label>
-						<input id="year-from" name="yearFrom" type="number" min="1900" max="2100" placeholder="any" />
-					</div>
-					<div class="field">
-						<label for="year-to">Year to</label>
-						<input id="year-to" name="yearTo" type="number" min="1900" max="2100" placeholder="any" />
-					</div>
-					<div class="field">
-						<label for="sort">Sort</label>
-						<select id="sort" name="sort">
-							<option value="relevance">Relevance</option>
-							<option value="citationCount">Citations</option>
-							<option value="publicationDate">Publication date</option>
-						</select>
-					</div>
-					<div class="field checkbox">
-						<label>
-							<input id="open-access" name="openAccessOnly" type="checkbox" />
-							Open access only
-						</label>
-					</div>
-					<div class="field submit">
-						<button id="search-button" type="submit">Search</button>
-						<span id="search-status" class="muted" role="status"></span>
-					</div>
-				</form>
-			</section>
-
-			<section id="results-section" class="hidden">
-				<div class="section-head">
-					<h2>Results</h2>
-					<div id="result-meta" class="muted"></div>
-				</div>
-				<div id="search-errors"></div>
-				<div id="results" class="results"></div>
-			</section>
-
-			<section id="download-bar" class="download-bar hidden">
-				<div class="download-options">
-					<div class="field">
-						<label for="subdir">Subdirectory</label>
-						<input id="subdir" name="subdir" type="text" placeholder="optional, e.g. 2024/rag" maxlength="200" />
-					</div>
-					<div class="field">
-						<label for="conflict">If a file exists</label>
-						<select id="conflict" name="conflict">
-							<option value="rename">Rename</option>
-							<option value="skip">Skip</option>
-						</select>
-					</div>
-					<div class="field checkbox">
-						<label>
-							<input id="force" name="force" type="checkbox" />
-							Re-download existing
-						</label>
+		<div class="app-shell">
+			<aside class="sidebar">
+				<div class="brand">
+					<span class="brand-mark" aria-hidden="true">◈</span>
+					<div class="brand-text">
+						<strong data-i18n="app.title">Research Workspace</strong>
+						<span class="muted" data-i18n="app.subtitleShort">Your local paper library</span>
 					</div>
 				</div>
-				<div class="download-actions">
-					<span id="selected-count" class="muted">0 selected</span>
-					<button id="plan-button" type="button" disabled>Review download plan</button>
-				</div>
-			</section>
 
-			<section id="plan-section" class="card hidden">
-				<div class="section-head">
-					<h2>Download plan</h2>
-					<span id="plan-summary" class="muted"></span>
-				</div>
-				<p class="muted">
-					Files are written under <code id="plan-root"></code>. Nothing has been downloaded yet.
-				</p>
-				<div id="plan-items" class="plan-items"></div>
-				<div class="actions">
-					<button id="confirm-button" type="button">Download selected</button>
-					<button id="dismiss-plan" type="button" class="secondary">Cancel</button>
-				</div>
-			</section>
+				<nav class="nav" aria-label="Primary">
+					<button class="nav-item active" type="button" data-page="dashboard">
+						<svg viewBox="0 0 24 24" aria-hidden="true">
+							<rect x="3" y="3" width="7" height="7" rx="1.5" />
+							<rect x="14" y="3" width="7" height="7" rx="1.5" />
+							<rect x="3" y="14" width="7" height="7" rx="1.5" />
+							<rect x="14" y="14" width="7" height="7" rx="1.5" />
+						</svg>
+						<span data-i18n="nav.dashboard">Dashboard</span>
+					</button>
+					<button class="nav-item" type="button" data-page="library">
+						<svg viewBox="0 0 24 24" aria-hidden="true">
+							<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v18H6.5A2.5 2.5 0 0 1 4 18.5z" />
+							<path d="M8 3v18M12 8h4M12 12h4" />
+						</svg>
+						<span data-i18n="nav.library">My Library</span>
+					</button>
+					<button class="nav-item" type="button" data-page="search">
+						<svg viewBox="0 0 24 24" aria-hidden="true">
+							<circle cx="11" cy="11" r="7" />
+							<path d="m16.5 16.5 4 4" />
+						</svg>
+						<span data-i18n="nav.search">Search Papers</span>
+					</button>
+					<button class="nav-item" type="button" data-page="collections">
+						<svg viewBox="0 0 24 24" aria-hidden="true">
+							<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+						</svg>
+						<span data-i18n="nav.collections">Collections</span>
+					</button>
+					<button class="nav-item" type="button" data-page="chat">
+						<svg viewBox="0 0 24 24" aria-hidden="true">
+							<path d="M4 5h16v11H9l-5 4z" />
+							<path d="M8 9h8M8 12h5" />
+						</svg>
+						<span data-i18n="nav.chat">Research Chat</span>
+					</button>
+				</nav>
 
-			<section id="progress-section" class="card hidden">
-				<div class="section-head">
-					<h2>Downloads</h2>
-					<span id="progress-summary" class="muted"></span>
+				<div class="sidebar-section">
+					<div class="sidebar-label" data-i18n="nav.collectionsLabel">Your collections</div>
+					<div id="sidebar-collections" class="sidebar-collections"></div>
 				</div>
-				<div id="progress-items" class="progress-items"></div>
-				<div class="actions">
-					<button id="cancel-button" type="button" class="secondary">Cancel remaining</button>
-				</div>
-			</section>
-		</main>
 
-		<footer>
-			<p class="muted">
-				Local tool. Downloads only the open-access candidates you select; no PDF is parsed or
-				uploaded.
-			</p>
-		</footer>
+				<div class="sidebar-footer">
+					<span id="session-badge" class="badge" data-i18n="session.checking">checking…</span>
+					<select id="language" class="language-select" aria-label="Language / 语言">
+						<option value="en">English</option>
+						<option value="zh">中文</option>
+					</select>
+					<p id="root-line" class="muted sidebar-path"></p>
+				</div>
+			</aside>
+
+			<main class="workspace">
+				<header class="workspace-header">
+					<div>
+						<h1 id="page-title" data-i18n="page.dashboard.title">Dashboard</h1>
+						<p id="page-subtitle" class="muted" data-i18n="page.dashboard.subtitle">
+							Your research at a glance.
+						</p>
+					</div>
+				</header>
+
+				<section id="auth-card" class="card auth-card hidden">
+					<h2 data-i18n="auth.title">Sign in</h2>
+					<p data-i18n="auth.body">
+						Open the link printed by npm run ui. It contains the startup token this page exchanges
+						for a local session.
+					</p>
+					<p id="auth-message" class="muted"></p>
+				</section>
+
+				<section class="page-panel" data-page-panel="dashboard">
+					<div class="stats-grid">
+						<div class="stat-card">
+							<span id="dash-total" class="stat-value">0</span>
+							<span class="stat-label" data-i18n="dashboard.totalPapers">Papers</span>
+						</div>
+						<div class="stat-card">
+							<span id="dash-parsed" class="stat-value">0</span>
+							<span class="stat-label" data-i18n="dashboard.parsed">Parsed</span>
+						</div>
+						<div class="stat-card">
+							<span id="dash-indexed" class="stat-value">0</span>
+							<span class="stat-label" data-i18n="dashboard.indexed">Indexed</span>
+						</div>
+						<div class="stat-card">
+							<span id="dash-collections" class="stat-value">0</span>
+							<span class="stat-label" data-i18n="dashboard.collections">Collections</span>
+						</div>
+					</div>
+
+					<div class="dashboard-grid">
+						<button id="dash-upload" class="action-card" type="button">
+							<span class="action-icon" aria-hidden="true">↥</span>
+							<strong data-i18n="dashboard.uploadTitle">Upload papers</strong>
+							<span class="muted" data-i18n="dashboard.uploadBody">
+								Import local PDFs. Parsing, chunking and indexing start automatically.
+							</span>
+						</button>
+						<button id="dash-discover" class="action-card" type="button">
+							<span class="action-icon" aria-hidden="true">⌕</span>
+							<strong data-i18n="dashboard.discoverTitle">Discover papers</strong>
+							<span class="muted" data-i18n="dashboard.discoverBody">
+								Search academic literature and download open-access PDFs.
+							</span>
+						</button>
+					</div>
+
+					<section class="panel-card">
+						<div class="section-head">
+							<h2 data-i18n="dashboard.recentTitle">Recent papers</h2>
+							<button id="dash-open-library" class="link-button" type="button" data-i18n="dashboard.viewAll">
+								View all
+							</button>
+						</div>
+						<div id="dash-recent" class="recent-list"></div>
+					</section>
+				</section>
+
+				<section class="page-panel hidden" data-page-panel="library">
+					<section class="panel-card upload-card">
+						<div class="section-head">
+							<h2 data-i18n="upload.title">Upload PDFs</h2>
+							<span id="upload-status" class="muted" role="status"></span>
+						</div>
+						<div id="upload-drop" class="upload-drop" tabindex="0" role="button">
+							<input
+								id="upload-input"
+								type="file"
+								accept="application/pdf,.pdf"
+								multiple
+								hidden
+							/>
+							<span class="upload-icon" aria-hidden="true">↥</span>
+							<strong data-i18n="upload.dropTitle">Drop PDFs here, or choose files</strong>
+							<span class="muted" data-i18n="upload.dropBody">
+								Select several papers at once. Each file is parsed, chunked and indexed
+								automatically.
+							</span>
+							<button id="upload-button" class="secondary" type="button" data-i18n="upload.choose">
+								Choose PDFs
+							</button>
+						</div>
+						<div id="upload-list" class="upload-list"></div>
+					</section>
+
+					<section class="panel-card">
+						<div class="section-head">
+							<h2 data-i18n="library.searchTitle">Search my library</h2>
+							<span class="muted" data-i18n="library.searchHint">
+								Hybrid keyword + vector search over every indexed paper.
+							</span>
+						</div>
+						<form id="library-search-form" class="inline-form">
+							<input
+								id="library-query"
+								type="search"
+								required
+								maxlength="500"
+								placeholder="e.g. how does RAG handle hallucinations?"
+								data-i18n-placeholder="library.searchPlaceholder"
+							/>
+							<button id="library-search-button" type="submit" data-i18n="library.search">
+								Search
+							</button>
+						</form>
+						<div id="library-search-status" class="muted" role="status"></div>
+						<div id="library-search-results" class="kb-results"></div>
+					</section>
+
+					<section id="library-section" class="panel-card">
+						<div class="section-head">
+							<h2 data-i18n="library.title">My Library</h2>
+							<div class="actions">
+								<span id="library-status" class="muted"></span>
+								<button id="library-refresh" type="button" class="secondary" data-i18n="library.refresh">
+									Refresh
+								</button>
+							</div>
+						</div>
+						<div id="library-list" class="plan-items"></div>
+					</section>
+				</section>
+
+				<section class="page-panel hidden" data-page-panel="search">
+					<section id="search-card" class="panel-card">
+						<form id="search-form">
+							<div class="field wide">
+								<label for="query" data-i18n="search.label">Search</label>
+								<input
+									id="query"
+									name="query"
+									type="search"
+									placeholder="e.g. retrieval augmented generation"
+									data-i18n-placeholder="search.placeholder"
+									autocomplete="off"
+									required
+									maxlength="500"
+								/>
+							</div>
+							<div class="search-options">
+								<div class="field">
+									<label for="limit" data-i18n="search.results">Results</label>
+									<input id="limit" name="limit" type="number" min="1" max="100" value="10" />
+								</div>
+								<div class="field">
+									<label for="year-from" data-i18n="search.yearFrom">Year from</label>
+									<input
+										id="year-from"
+										name="yearFrom"
+										type="number"
+										min="1900"
+										max="2100"
+										placeholder="any"
+										data-i18n-placeholder="search.any"
+									/>
+								</div>
+								<div class="field">
+									<label for="year-to" data-i18n="search.yearTo">Year to</label>
+									<input
+										id="year-to"
+										name="yearTo"
+										type="number"
+										min="1900"
+										max="2100"
+										placeholder="any"
+										data-i18n-placeholder="search.any"
+									/>
+								</div>
+								<div class="field">
+									<label for="sort" data-i18n="search.sort">Sort</label>
+									<select id="sort" name="sort">
+										<option value="relevance" data-i18n="sort.relevance">Relevance</option>
+										<option value="citationCount" data-i18n="sort.citationCount">Citations</option>
+										<option value="publicationDate" data-i18n="sort.publicationDate">
+											Publication date
+										</option>
+									</select>
+								</div>
+								<div class="field checkbox">
+									<label>
+										<input id="open-access" name="openAccessOnly" type="checkbox" />
+										<span data-i18n="search.openAccessOnly">Open access only</span>
+									</label>
+								</div>
+								<div class="field submit">
+									<button id="search-button" type="submit" data-i18n="search.submit">Search</button>
+									<span id="search-status" class="muted" role="status"></span>
+								</div>
+							</div>
+						</form>
+					</section>
+
+					<section id="results-section" class="hidden">
+						<div class="section-head">
+							<h2 data-i18n="results.title">Results</h2>
+							<div id="result-meta" class="muted"></div>
+						</div>
+						<div id="search-errors"></div>
+						<div id="results" class="results"></div>
+					</section>
+
+					<section id="download-bar" class="download-bar hidden">
+						<div class="download-options">
+							<div class="field">
+								<label for="subdir" data-i18n="download.subdir">Subdirectory</label>
+								<input
+									id="subdir"
+									name="subdir"
+									type="text"
+									placeholder="optional, e.g. 2024/rag"
+									data-i18n-placeholder="download.subdirPlaceholder"
+									maxlength="200"
+								/>
+							</div>
+							<div class="field">
+								<label for="conflict" data-i18n="download.conflict">If a file exists</label>
+								<select id="conflict" name="conflict">
+									<option value="rename" data-i18n="download.rename">Rename</option>
+									<option value="skip" data-i18n="download.skip">Skip</option>
+								</select>
+							</div>
+							<div class="field checkbox">
+								<label>
+									<input id="force" name="force" type="checkbox" />
+									<span data-i18n="download.force">Re-download existing</span>
+								</label>
+							</div>
+						</div>
+						<div class="download-actions">
+							<span id="selected-count" class="muted">0 selected</span>
+							<button id="plan-button" type="button" disabled data-i18n="download.review">
+								Review download plan
+							</button>
+						</div>
+					</section>
+
+					<section id="plan-section" class="panel-card hidden">
+						<div class="section-head">
+							<h2 data-i18n="plan.title">Download plan</h2>
+							<span id="plan-summary" class="muted"></span>
+						</div>
+						<p class="muted">
+							<span data-i18n="plan.noteBefore">Files are written under</span>
+							<code id="plan-root"></code><span data-i18n="plan.noteAfter">. Nothing has been downloaded yet.</span>
+						</p>
+						<div id="plan-items" class="plan-items"></div>
+						<div class="actions">
+							<button id="confirm-button" type="button">Download selected</button>
+							<button id="dismiss-plan" type="button" class="secondary" data-i18n="plan.cancel">
+								Cancel
+							</button>
+						</div>
+					</section>
+
+					<section id="progress-section" class="panel-card hidden">
+						<div class="section-head">
+							<h2 data-i18n="progress.title">Downloads</h2>
+							<span id="progress-summary" class="muted"></span>
+						</div>
+						<div id="progress-items" class="progress-items"></div>
+						<div class="actions">
+							<button id="cancel-button" type="button" class="secondary" data-i18n="progress.cancel">
+								Cancel remaining
+							</button>
+						</div>
+					</section>
+				</section>
+
+				<section class="page-panel hidden" data-page-panel="collections">
+					<section id="kb-section" class="panel-card">
+						<div class="section-head">
+							<h2 data-i18n="kb.title">Collections</h2>
+							<div class="actions">
+								<span id="kb-mode" class="badge"></span>
+								<button id="kb-refresh" type="button" class="secondary" data-i18n="library.refresh">
+									Refresh
+								</button>
+							</div>
+						</div>
+
+						<div class="kb-toolbar">
+							<div class="field">
+								<label for="kb-select" data-i18n="kb.select">Collection</label>
+								<select id="kb-select"></select>
+							</div>
+							<div class="field">
+								<label for="kb-name" data-i18n="kb.newName">New collection</label>
+								<input
+									id="kb-name"
+									type="text"
+									maxlength="120"
+									placeholder="e.g. RAG survey"
+									data-i18n-placeholder="kb.namePlaceholder"
+								/>
+							</div>
+							<div class="field submit">
+								<button id="kb-create" type="button" data-i18n="kb.create">Create</button>
+								<button id="kb-delete" type="button" class="secondary" data-i18n="kb.delete">
+									Delete
+								</button>
+							</div>
+						</div>
+
+						<div id="kb-status" class="muted"></div>
+						<div id="kb-papers" class="plan-items"></div>
+						<div id="kb-task-errors"></div>
+
+						<div class="kb-toolbar">
+							<div class="field">
+								<label for="kb-add-paper" data-i18n="kb.addFromLibrary">Add from library</label>
+								<select id="kb-add-paper"></select>
+							</div>
+							<div class="field submit">
+								<button id="kb-add" type="button" data-i18n="kb.add">Add</button>
+								<button id="kb-reindex" type="button" class="secondary" data-i18n="kb.reindex">
+									Reindex
+								</button>
+							</div>
+						</div>
+
+						<form id="kb-search-form" class="kb-search inline-form">
+							<div class="field wide">
+								<label for="kb-query" data-i18n="kb.searchLabel">Search this collection</label>
+								<input
+									id="kb-query"
+									type="search"
+									required
+									maxlength="500"
+									placeholder="e.g. dense retrieval"
+									data-i18n-placeholder="kb.searchPlaceholder"
+								/>
+							</div>
+							<div class="field submit">
+								<button id="kb-search-button" type="submit" data-i18n="kb.search">Search</button>
+							</div>
+						</form>
+						<div id="kb-search-status" class="muted" role="status"></div>
+						<div id="kb-results" class="kb-results"></div>
+					</section>
+				</section>
+
+				<section class="page-panel hidden" data-page-panel="chat">
+					<section class="panel-card chat-placeholder">
+						<h2 data-i18n="chat.title">Research Chat</h2>
+						<p class="muted" data-i18n="chat.body">
+							Cited answers over My Library arrive in the next phase. Retrieval is already
+							available from the Library page.
+						</p>
+					</section>
+				</section>
+			</main>
+		</div>
 	</body>
 </html>

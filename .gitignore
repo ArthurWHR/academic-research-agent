@@ -5,5 +5,8 @@ coverage/
 .env.local
 *.log
 downloads/
+data/
 .manifest.jsonl
 *.part
+*.db-wal
+*.db-shm

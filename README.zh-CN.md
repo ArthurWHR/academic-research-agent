@@ -1,6 +1,6 @@
 # Academic Research Agent
 
-基于 Pi 构建的模块化学术研究 agent。本仓库实现 **phase 1：论文搜索** 和 **phase 2：显式 PDF 下载**。PDF 解析刻意不在范围内，会作为独立切片加入。
+基于 Pi 构建的模块化学术研究工作台。核心流程是**本地优先**：上传自己的 PDF，自动解析、切片、Embedding 并建立索引，形成个人论文库；学术搜索与开放获取下载作为辅助入口保留。
 
 项目有意放在 Pi monorepo 之外：它消费已发布的 `@earendil-works/*` 包，并维护自己的发布、检查和依赖策略。
 
@@ -11,21 +11,26 @@
 已实现：
 
 - 与 provider 无关的 `Paper` 领域模型。
-- `SearchProvider` 契约，两个实现：OpenAlex（默认，无需 key）和 Semantic Scholar（配置 key 后启用）。
+- `SearchProvider` 契约，两个实现：OpenAlex（默认）和 Semantic Scholar（配置 key 后启用）。
 - `SearchService`：向多个 provider 分散请求、保留部分结果、去重、排序、分页。
 - 面向 `@earendil-works/pi-agent-core` 的 `paper_search` 工具。
 - 最小化的 agent 组装，以及三个 CLI 入口。
 - `DownloadService`：生成下载计划、校验并执行用户已批准的 PDF 批量下载。
-- 本地 Web UI：搜索、勾选候选、选择子目录、查看进度、预览 PDF。
+- 左侧导航 + 右侧工作区的本地 Web UI：Dashboard、My Library、Search Papers、Collections。
+- 多文件本地 PDF 上传：魔数校验、SHA-256 去重、自动解析/切片/Embedding/索引，以及内置 **My Library** 索引；搜索是辅助入口。
+- SQLite（`./data/research.db`）：论文、文件、Library、搜索快照、文档、Chunk、任务与知识库。
+- `unpdf` 解析：保留页码、启发式章节识别、按章节切片、FTS5 全文索引。
+- 知识库（Collections）多对多成员关系、OpenAI 兼容 Embedding、按论文索引任务、BM25 + 向量 RRF 混合检索；没有 Embedding 配置时退化为纯关键词。
 - URL 安全检查（私网地址、重定向、DNS 固定）、有界流式下载、PDF 魔数校验、原子落盘、JSONL manifest。
 - 离线测试：fake provider、录制的 fixture、注入的 HTTP、本地假 HTTP 服务，不联网。
 
 未实现：
 
-- PDF 解析或全文提取。
-- 向量化、向量搜索或 RAG。
-- 缓存、后台索引或断点续传。
-- 远程访问、多用户账号或模型可调用的下载工具。
+- 带引用的答案生成（Phase 5）。
+- 扫描版 PDF 的 OCR；这类文件会报告为 `no_text`。
+- ANN 向量索引；当前在 SQLite 中暴力扫描并记录指标。
+- 缓存或断点续传下载。
+- 远程访问、多用户账号，或模型可调用的知识库工具。
 
 ## 架构
 
@@ -62,8 +67,43 @@ src/download/        PDF 下载
   service.ts           计划、去重、冲突、执行、事件
 
 src/ui/              本地 Web UI
-  server.ts            仅 loopback 的服务、令牌认证、API、SSE、文件服务
-  public/              零构建 HTML/CSS/JS
+  server.ts            仅 loopback 的服务、令牌认证、API、SSE、上传接口、文件服务
+  public/              零构建的侧栏 + 工作区 HTML/CSS/JS
+
+src/store/           持久化
+  database.ts          SQLite 连接与嵌套事务
+  migrations.ts        有序 schema 迁移
+  *-repository.ts      papers、files、library、searches、tasks、documents、chunks、
+                       knowledge bases、embeddings、retrieval
+  manifest-import.ts   一次性的 Phase 2 manifest 导入
+
+src/library/         文库用例
+  library-service.ts   登记论文/文件/上传、列表、软删除、索引钩子
+
+src/parse/           PDF 解析与切片
+  parser.ts            PdfParser 契约与带类型的错误
+  unpdf-parser.ts      unpdf/pdf.js 适配器，保留页码与标题
+  chunker.ts           页码与章节感知的切片
+  parse-service.ts     读取文件、解析、切片、持久化
+  parse-worker.ts      worker 线程入口
+  worker-parser.ts     主线程 worker 包装
+
+src/tasks/           进程内持久任务运行器
+  task-runner.ts       队列、并发、取消、重启恢复
+
+src/embedding/       Embedding 端口与 OpenAI 兼容适配器
+  provider.ts          EmbeddingProvider、规范 model key、endpoint 规范化
+  openai-compatible.ts /embeddings 客户端，批处理、重试与校验
+  factory.ts           provider 组装（缺少配置 -> 纯关键词模式）
+
+src/knowledge/       知识库用例
+  knowledge-base-service.ts  成员、状态、增删、reindex、内置 My Library
+
+src/rag/             检索与索引
+  index-service.ts     活跃文档的批量 Embedding，失效写入保护
+  hybrid-retriever.ts  BM25 + 向量扫描、RRF 融合、可引用命中、扫描指标
+  fts-query.ts         安全的 FTS5 MATCH 构建
+  rrf.ts               倒数排名融合
 
 src/domain/          纯数据
   paper.ts             Paper、Author、Identifiers、PdfCandidate
@@ -72,9 +112,16 @@ src/domain/          纯数据
   pdf.ts               PDF URL 规范化（用于去重）
   download.ts          下载计划、结果与错误类型
   download-path.ts     文件名、子目录与根目录包含规则
+  document.ts          文档版本、章节与解析状态
+  chunk.ts             切片草稿与持久化切片
+  task.ts              持久任务类型、状态与 payload
+  search-snapshot.ts   持久化搜索结果与 candidate id
+  knowledge-base.ts    知识库与索引状态
+  retrieval.ts         检索命中与扫描指标
 
 src/transport/       基础设施
   http.ts              fetch 注入、超时、响应体上限、重试（仅搜索 JSON）
+  proxy.ts             标准代理变量 + Windows Internet Settings 发现
 
 src/config.ts        环境变量解析
 src/agent.ts         pi-agent-core 组装
@@ -89,7 +136,7 @@ src/index.ts         公开导出
 - `tools` 只校验参数并格式化输出；不含搜索逻辑。
 - `transport` 负责搜索 JSON 的重试与超时；provider 把 HTTP 失败映射成带类型的 `ProviderError`。
 - `download` 是独立的端口-适配器：计划是纯逻辑，执行负责流式字节，UI 只传 candidate id。
-- `ui` 是搜索与下载的适配器；绝不接受浏览器传来的 URL 或文件系统路径。
+- `ui` 是搜索、下载与文库的适配器；绝不接受浏览器传来的 URL 或文件系统路径。上传只传字节和文件名头，所有存储路径由服务端派生。
 
 下载的威胁模型、失败矩阵和 API 见 [docs/phase2-download.md](docs/phase2-download.md)。设计模式、隐式顺序假设、provider 配置和已知粗糙点见 [NOTES.md](NOTES.md)。
 
@@ -119,35 +166,69 @@ npm ci
 | --- | --- | --- |
 | `OPENALEX_BASE_URL` | `https://api.openalex.org` | 代理或测试服务器用的覆盖地址 |
 | `OPENALEX_MAILTO` | 未设置 | OpenAlex 礼貌池的联系邮箱；可选 |
+| `OPENALEX_API_KEY` | 未设置 | OpenAlex 独立每日额度的 key；2026 年起强烈建议配置 |
 | `SEMANTIC_SCHOLAR_API_KEY` | 未设置 | 启用 Semantic Scholar 作为第二个数据源 |
 | `SEMANTIC_SCHOLAR_BASE_URL` | `https://api.semanticscholar.org` | 代理或测试服务器用的覆盖地址 |
 | `RESEARCH_HTTP_TIMEOUT_MS` | `15000` | 单次尝试超时 |
 | `RESEARCH_HTTP_MAX_ATTEMPTS` | `3` | 429/5xx 与网络失败的重试次数 |
 | `RESEARCH_DEFAULT_LIMIT` | `10` | 每次搜索的默认结果数 |
+| `HTTPS_PROXY` / `HTTP_PROXY` | 未设置 | 搜索 API 与 PDF 下载的出站代理；支持 `NO_PROXY` |
+| `RESEARCH_USE_SYSTEM_PROXY` | Windows 上 `1` | 未设置代理变量时跟随 Windows Internet Settings |
 | `RESEARCH_PROVIDER` | `anthropic` | `npm run agent` 使用的 provider：`anthropic` 或 `deepseek` |
 | `RESEARCH_MODEL` | 按 provider | `npm run agent` 使用的模型；Anthropic 默认 `claude-sonnet-5-5`，DeepSeek 默认 `deepseek-flash` |
 | `ANTHROPIC_API_KEY` | 未设置 | 仅当 `RESEARCH_PROVIDER=anthropic` 时需要 |
 | `DEEPSEEK_API_KEY` | 未设置 | 仅当 `RESEARCH_PROVIDER=deepseek` 时需要 |
-| `RESEARCH_DOWNLOAD_ROOT` | `./downloads` | 下载根目录，相对于运行 `npm run ui` 的目录；UI 只接受子目录 |
+| `RESEARCH_DOWNLOAD_ROOT` | `./downloads` | 下载与上传根目录，相对于运行 `npm run ui` 的目录；UI 只接受子目录 |
 | `RESEARCH_DOWNLOAD_CONCURRENCY` | `2` | 总并发下载数（1-8） |
-| `RESEARCH_DOWNLOAD_MAX_BYTES` | `104857600` | 单文件上限（100 MB） |
+| `RESEARCH_DOWNLOAD_MAX_BYTES` | `104857600` | 单文件上限（100 MB）；同时限制本地上传 |
 | `RESEARCH_DOWNLOAD_TIMEOUT_MS` | `60000` | 单次尝试总超时 |
 | `RESEARCH_DOWNLOAD_IDLE_TIMEOUT_MS` | `15000` | 空闲读超时 |
 | `RESEARCH_DOWNLOAD_CONFLICT` | `rename` | 目标已存在时的策略：`rename` 或 `skip` |
+| `RESEARCH_DATA_DIR` | `./data` | SQLite 数据库的本地目录 |
+| `RESEARCH_DB_PATH` | `<dataDir>/research.db` | 覆盖数据库文件路径 |
+| `RESEARCH_PARSE_MAX_PAGES` | `500` | 超过页数上限的 PDF 会被拒绝；扫描版会报告，不做 OCR |
+| `RESEARCH_EMBEDDING_BASE_URL` | 未设置 | OpenAI 兼容 base URL，例如 `https://api.openai.com/v1`；未设置 = 纯关键词 |
+| `RESEARCH_EMBEDDING_MODEL` | 未设置 | Embedding 模型 id，必须与 base URL 一起设置 |
+| `RESEARCH_EMBEDDING_API_KEY` | 未设置 | Bearer token；本地服务通常不需要 |
+| `RESEARCH_EMBEDDING_DIMENSIONS` | 自动 | 期望向量维度；不匹配会报错 |
+| `RESEARCH_EMBEDDING_BATCH_SIZE` | `16` | 每次请求的切片数 |
+| `RESEARCH_EMBEDDING_TIMEOUT_MS` | `30000` | 单次请求超时 |
+| `RESEARCH_EMBEDDING_MAX_ATTEMPTS` | `3` | 429/5xx/超时的重试次数 |
 | `RESEARCH_UI_PORT` | `4317` | 本地 UI 端口；服务只绑 `127.0.0.1` |
 
 把这些写进仓库根目录的 `.env.local`。该文件被 git 忽略，由 `npm run agent`、`npm run search` 和 `npm run ui` 自动加载；`.env.example` 是提交到仓库的模板。显式设置的 shell 变量优先于文件中的值。
 
 ## 数据源
 
-- **OpenAlex** 始终启用，无需 key。它返回 DOI、OpenAlex ID、PubMed ID、重建的摘要、引用数、主题和开放获取 PDF 链接。`OPENALEX_MAILTO` 让请求进入它的礼貌池。
+- **OpenAlex** 始终启用，无需 key。它返回 DOI、OpenAlex ID、PubMed ID、重建的摘要、引用数、主题和开放获取 PDF 链接。`OPENALEX_MAILTO` 让请求进入礼貌池。2026 年起 OpenAlex 对无 key 调用者按网络 IP 共享每日额度，常见表现是 HTTP 429；配置 `OPENALEX_API_KEY`（<https://openalex.org/settings/api>）可获得独立额度。
 - **Semantic Scholar** 仅在设置了 `SEMANTIC_SCHOLAR_API_KEY` 时加入。它通过 DOI/arXiv 去重来补充 OpenAlex 的记录。没有 key 时其共享池会频繁返回 429，所以默认关闭。
 
 单个 provider 失败不会导致整个搜索失败。如果启用了 Semantic Scholar 且它失败，OpenAlex 的结果仍会返回，并附带一条带类型的错误。
 
+交互式搜索中，如果服务端要求的等待超过 5 秒，HTTP 客户端会立即放弃而不是继续撞限流；UI 服务端还有 30 秒整体 deadline，因此页面一定会离开“搜索中”状态并显示带类型的错误。
+
+## 本地优先流程
+
+主要入口是上传，而不是搜索：
+
+```
+选择/拖入 PDF → POST /api/uploads → 校验 %PDF- 与 SHA-256
+  → <downloadRoot>/uploads/<sha256>.pdf → manifest + Library
+  → 解析 worker → 章节感知切片 → FTS5
+  → 可选 Embedding → 内置 My Library 索引
+```
+
+- 文件按内容哈希存储，重复上传相同字节是幂等操作；原始文件名会整理成论文标题。
+- 解析与切片自动运行。切片目标约 3200 字符，不跨章节，保留页码与章节路径，并带最多 400 字符重叠。细节见 [chunker.ts](src/parse/chunker.ts)。
+- 所有进入 Library 的论文（上传或搜索下载）都会自动加入内置 **My Library** 知识库。从 Library 移除论文会退出该索引，但保留文件、切片、向量和其它合集。
+- Embedding 是可选的。配置 `RESEARCH_EMBEDDING_BASE_URL` + `RESEARCH_EMBEDDING_MODEL` 后调用 OpenAI 兼容 `/embeddings`，检索变为混合模式；未配置则同一索引使用纯关键词。本地服务通常不需要 key，云端服务一般需要 `RESEARCH_EMBEDDING_API_KEY`。
+- 向量按规范化 endpoint + 模型 + 维度区分，换模型会得到独立索引，不会混用。
+
+设计细节见 [docs/phase4-rag.md](docs/phase4-rag.md)。
+
 ## 运行
 
-不经过模型、不需要任何 key 的搜索（OpenAlex）：
+不经过模型 key 的搜索（OpenAlex 无需 key，但建议配置 `OPENALEX_API_KEY`）：
 
 ```bash
 npm run search -- "retrieval augmented generation" --limit 5
@@ -178,7 +259,13 @@ npm run ui
 npm run ui -- --no-open
 ```
 
-终端会打印一个仅 loopback 可用的 URL，令牌放在 fragment 里。打开后搜索、勾选需要的 PDF 候选、选择可选的子目录、审阅服务端生成的计划并确认。确认之前不会开始任何下载。文件落在 `RESEARCH_DOWNLOAD_ROOT` 下；页面可以在新标签页预览已完成文件。UI 只绑 `127.0.0.1`，并且需要启动时打印的令牌。
+终端会打印一个仅 loopback 可用的 URL，令牌放在 fragment 里。打开后进入工作台，侧栏可切换 Dashboard、My Library、Search Papers 与 Collections；侧栏底部的语言选择器可在 English / 中文之间切换，并记住选择。
+
+**My Library 是核心路径。** 一次选择或拖入多篇 PDF；每个文件校验 `%PDF-` 魔数，按 SHA-256 存到 `<downloadRoot>/uploads/`，登记为论文（标题来自文件名），自动加入内置 **My Library** 索引，并排队解析。解析完成后自动切片、Embedding 与索引；重复字节会解析到同一篇论文。`Reparse` 可重新排队同一文件；没有可提取文本层的扫描版 PDF 会被报告，而不是静默索引。
+
+**Search Papers 是辅助路径。** 搜索、勾选 PDF 候选、选择可选的子目录、审阅服务端生成的计划并确认。确认之前不会开始任何下载。下载完成的论文也会进入 My Library 并自动解析/索引。
+
+**Collections** 是额外的知识库。创建合集、从 My Library 添加论文，并观察每行在 `待索引 / 部分索引 / 已索引 / 未解析 PDF` 之间变化；`Reindex` 会用当前模型强制重算。合集只是子集：同一篇论文可以属于多个合集，向量共享。内置 My Library 索引不可删除。索引失败会在 Collections 页面通过 `GET /api/tasks?kind=index` 显示。
 
 ## 下载语义
 
@@ -214,7 +301,9 @@ service、tool 和 agent 都不需要改动。
 
 ## 后续切片
 
-Phase 3（解析）会新增 `PaperParser`，接收本地字节或路径，返回 `ParsedPaper`。它可以直接消费 `<root>/.manifest.jsonl`，不需要修改搜索或下载契约。
+Phase 5 会在检索命中之上加入带引用的答案生成：证据充分性检查、逐条声明引用，以及 Research Chat 页面。`HybridRetriever` 已经返回 chunk id、原文、页码范围、章节路径和 file id，因此引用渲染不需要额外存储。工作台已经为它保留了 **Research Chat** 页面。
+
+可选的后续工作：扫描版 PDF 的 OCR、可配置的切片大小、断点续传上传，以及在扫描指标证明必要时引入 ANN / `sqlite-vec` 适配器。
 
 ## 测试
 
@@ -224,6 +313,6 @@ npm run typecheck
 npm run build
 ```
 
-测试使用 `FakeProvider`、fake `HttpClient`、录制的 OpenAlex 与 Semantic Scholar fixture、注入的 `fetch`、fake `PdfFetcher`，以及覆盖下载行为的本地 HTTP 服务。没有测试会发起真实网络请求。实时冒烟测试有意不纳入默认套件。
+测试使用 `FakeProvider`、fake `HttpClient`、录制的 OpenAlex 与 Semantic Scholar fixture、注入的 `fetch`、fake `PdfFetcher`、覆盖下载与上传行为的本地 HTTP 服务，以及 `pdf-lib` 生成的 PDF。没有测试会发起真实网络请求。实时冒烟测试有意不纳入默认套件。
 
 `vitest.config.ts` 选择 `vmForks` 池，因为 Node 26.14 与 Vitest 4.1.12 组合下 threads/forks 池无法初始化（"failed to find the current suite"）。测试本身与池无关。

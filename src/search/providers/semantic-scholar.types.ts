@@ -65,7 +65,8 @@ const SemanticScholarSearchResponse = obj(
 		total: opt(int()),
 		offset: opt(int()),
 		next: opt(nullable(int())),
-		data: arr(SemanticScholarPaper),
+		// Semantic Scholar omits `data` entirely when a query matches nothing.
+		data: opt(arr(SemanticScholarPaper)),
 	},
 	{ open: true },
 );

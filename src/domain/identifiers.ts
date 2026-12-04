@@ -89,3 +89,13 @@ export function paperDedupKeys(paper: Paper): string[] {
 	if (title !== undefined) keys.push(title);
 	return keys;
 }
+
+/** Recover the identifier embedded in a canonical key such as `doi:10.1000/x`. */
+export function identifiersFromPaperKey(key: string): PaperIdentifiers {
+	if (key.startsWith("doi:")) return { doi: key.slice(4) };
+	if (key.startsWith("arxiv:")) return { arxivId: key.slice(6) };
+	if (key.startsWith("s2:")) return { semanticScholarId: key.slice(3) };
+	if (key.startsWith("openalex:")) return { openAlexId: key.slice(9) };
+	if (key.startsWith("pubmed:")) return { pubmedId: key.slice(7) };
+	return {};
+}

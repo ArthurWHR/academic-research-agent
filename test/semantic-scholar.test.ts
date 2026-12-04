@@ -165,6 +165,15 @@ describe("SemanticScholarProvider", () => {
 		expect(page.nextOffset).toBeUndefined();
 	});
 
+	it("treats a zero-result response without data as empty", async () => {
+		const { client } = httpReturning('{"total":0,"offset":0}');
+
+		const page = await provider.search({ text: "6massvie" }, { http: client });
+
+		expect(page.papers).toEqual([]);
+		expect(page.total).toBe(0);
+	});
+
 	it("rethrows when the caller aborted", async () => {
 		const controller = new AbortController();
 		controller.abort();

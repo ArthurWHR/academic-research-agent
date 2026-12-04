@@ -65,20 +65,21 @@ export interface PinnedAddress {
 }
 
 /**
- * Resolve a hostname and validate every returned address. The first address is returned for the
- * socket `lookup` hook; a hostname resolving to any blocked address is rejected outright.
+ * Resolve a hostname and validate every returned address. All validated addresses are returned so
+ * the socket `lookup` hook can satisfy Node's `all: true` requests (used by autoSelectFamily) as
+ * well as single-address lookups.
  */
-export async function resolvePinnedAddress(
+export async function resolvePinnedAddresses(
 	hostname: string,
 	options: UrlGuardOptions = {},
-): Promise<PinnedAddress> {
+): Promise<PinnedAddress[]> {
 	const bare = bareHostname(hostname);
 	const literalFamily = net.isIP(bare);
 	if (literalFamily === 4 || literalFamily === 6) {
 		if (options.allowPrivateAddresses !== true && isBlockedAddress(bare)) {
 			throw new DownloadFailure("blocked_url", `Refusing to connect to a non-public address: ${bare}`);
 		}
-		return { address: bare, family: literalFamily };
+		return [{ address: bare, family: literalFamily }];
 	}
 	let results: readonly { address: string; family: number }[];
 	try {
@@ -99,18 +100,50 @@ export async function resolvePinnedAddress(
 			}
 		}
 	}
-	const chosen = results.find((result) => result.family === 4) ?? results[0];
-	if (chosen === undefined) {
-		throw new DownloadFailure("network", `Could not resolve ${bare}`, { retryable: true });
+	const addresses: PinnedAddress[] = results.map((result) => ({
+		address: result.address,
+		family: result.family === 6 ? 6 : 4,
+	}));
+	// Prefer IPv4, matching the previous single-address behaviour; IPv6 stays as a fallback.
+	return [
+		...addresses.filter((entry) => entry.family === 4),
+		...addresses.filter((entry) => entry.family === 6),
+	];
+}
+
+/**
+ * Resolve a hostname and validate every returned address. The first address is returned for the
+ * socket `lookup` hook; a hostname resolving to any blocked address is rejected outright.
+ */
+export async function resolvePinnedAddress(
+	hostname: string,
+	options: UrlGuardOptions = {},
+): Promise<PinnedAddress> {
+	const [first] = await resolvePinnedAddresses(hostname, options);
+	if (first === undefined) {
+		throw new DownloadFailure("network", `Could not resolve ${bareHostname(hostname)}`, {
+			retryable: true,
+		});
 	}
-	return { address: chosen.address, family: chosen.family === 6 ? 6 : 4 };
+	return first;
 }
 
 /** A `lookup` implementation for `http.request`/`https.request` that applies the guard. */
 export function createPinnedLookup(options: UrlGuardOptions = {}): LookupFunction {
-	return (hostname, _lookupOptions, callback) => {
-		resolvePinnedAddress(hostname, options).then(
-			(result) => callback(null, result.address, result.family),
+	return (hostname, lookupOptions, callback) => {
+		resolvePinnedAddresses(hostname, options).then(
+			(addresses) => {
+				if (lookupOptions.all === true) {
+					callback(null, addresses);
+					return;
+				}
+				const first = addresses[0];
+				if (first === undefined) {
+					callback(new Error(`Could not resolve ${hostname}`), "", 0);
+					return;
+				}
+				callback(null, first.address, first.family);
+			},
 			(error: unknown) => {
 				const failure =
 					error instanceof DownloadFailure
@@ -120,7 +153,7 @@ export function createPinnedLookup(options: UrlGuardOptions = {}): LookupFunctio
 					code: failure.code === "blocked_url" ? "EBLOCKEDADDRESS" : "ENETUNREACH",
 					cause: failure,
 				}) as NodeJS.ErrnoException;
-				callback(nodeError, "", 0);
+				callback(nodeError, lookupOptions.all === true ? [] : "", 0);
 			},
 		);
 	};

@@ -37,6 +37,7 @@ const SELECT_FIELDS = [
 	"publication_date",
 	"primary_location",
 	"best_oa_location",
+	"locations",
 	"open_access",
 	"authorships",
 	"cited_by_count",
@@ -70,7 +71,14 @@ export class OpenAlexProvider implements SearchProvider {
 	async search(query: SearchQuery, context: SearchContext): Promise<SearchPage> {
 		const limit = clampLimit(query.limit);
 		const offset = clampOffset(query.offset);
-		const { url, skip } = buildWorksUrl(this.#baseUrl, this.#mailto, query, limit, offset);
+		const { url, skip } = buildWorksUrl(
+			this.#baseUrl,
+			this.#mailto,
+			query,
+			limit,
+			offset,
+			context.apiKey,
+		);
 		const headers: Record<string, string> = {
 			accept: "application/json",
 			"user-agent": this.#userAgent,
@@ -84,7 +92,7 @@ export class OpenAlexProvider implements SearchProvider {
 			});
 		} catch (error) {
 			if (context.signal?.aborted === true) throw error;
-			throw mapHttpFailure(error);
+			throw mapHttpFailure(error, context.apiKey !== undefined);
 		}
 		const parsed = parseResponseBody(response.body);
 		const window = parsed.results.slice(skip, skip + limit);
@@ -112,6 +120,7 @@ function buildWorksUrl(
 	query: SearchQuery,
 	limit: number,
 	offset: number,
+	apiKey?: string,
 ): { url: string; skip: number } {
 	const text = query.text.trim();
 	if (text.length === 0) throw new ProviderError("invalid_query", "query.text must not be empty");
@@ -131,6 +140,9 @@ function buildWorksUrl(
 	url.searchParams.set("page", String(page));
 	url.searchParams.set("select", SELECT_FIELDS);
 	if (mailto !== undefined) url.searchParams.set("mailto", mailto);
+	// OpenAlex's documented key transport is the `api_key` query parameter. The x-api-key header
+	// is kept as well for proxies that translate it.
+	if (apiKey !== undefined) url.searchParams.set("api_key", apiKey);
 	const filters: string[] = [];
 	if (from !== undefined) {
 		filters.push(`from_publication_date:${Math.trunc(from)}-01-01`);
@@ -260,12 +272,19 @@ function reconstructAbstract(
 }
 
 function findArxivId(wire: OpenAlexWork): string | undefined {
+	// OpenAlex exposes the arXiv id directly; prefer it over URL sniffing.
+	const fromIds = normalizeArxivId(wire.ids?.arxiv ?? undefined);
+	if (fromIds !== undefined) return fromIds;
 	const urls = [
 		wire.primary_location?.landing_page_url,
 		wire.primary_location?.pdf_url,
 		wire.best_oa_location?.landing_page_url,
 		wire.best_oa_location?.pdf_url,
 		wire.open_access?.oa_url,
+		...(wire.locations ?? []).flatMap((location) => [
+			location.landing_page_url,
+			location.pdf_url,
+		]),
 	];
 	for (const url of urls) {
 		if (url === null || url === undefined) continue;
@@ -298,6 +317,11 @@ function collectPdfCandidates(
 	};
 	add(wire.best_oa_location?.pdf_url, wire.best_oa_location?.license);
 	add(wire.primary_location?.pdf_url, wire.primary_location?.license);
+	// The best location is not always the one with a PDF: e.g. a PMC record may be chosen as the
+	// best OA location while the only direct PDF lives in an arXiv location.
+	for (const location of wire.locations ?? []) {
+		add(location.pdf_url, location.license);
+	}
 	if (arxivId !== undefined) {
 		const url = `https://arxiv.org/pdf/${arxivId}`;
 		if (!candidates.some((candidate) => normalizePdfUrl(candidate.url) === normalizePdfUrl(url))) {
@@ -324,12 +348,16 @@ function uniqueDefined(values: readonly (string | null | undefined)[]): string[]
 	return [...result];
 }
 
-function mapHttpFailure(error: unknown): ProviderError {
+function mapHttpFailure(error: unknown, hasApiKey: boolean): ProviderError {
 	if (error instanceof HttpError) {
 		if (error.status === 429) {
+			const hint = hasApiKey
+				? "Check the API key's daily budget at https://openalex.org/settings/api."
+				: "OpenAlex's shared daily budget is exhausted; set OPENALEX_API_KEY " +
+					"(https://openalex.org/settings/api) for a separate budget.";
 			return new ProviderError(
 				"rate_limited",
-				"OpenAlex rate limit exceeded",
+				`OpenAlex rate limit exceeded. ${hint}`,
 				error.retryAfterMs,
 			);
 		}

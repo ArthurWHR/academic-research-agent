@@ -83,7 +83,7 @@ export class SemanticScholarProvider implements SearchProvider {
 		}
 		const parsed = parseResponseBody(response.body);
 		const papers: Paper[] = [];
-		for (const item of parsed.data) {
+		for (const item of parsed.data ?? []) {
 			const paper = toPaper(item);
 			if (paper !== undefined) papers.push(paper);
 		}
@@ -243,7 +243,8 @@ function mapHttpFailure(error: unknown): ProviderError {
 		if (error.status === 429) {
 			return new ProviderError(
 				"rate_limited",
-				"Semantic Scholar rate limit exceeded",
+				"Semantic Scholar rate limit exceeded. The key allows 1 request per second; " +
+					"wait a moment and search again.",
 				error.retryAfterMs,
 			);
 		}

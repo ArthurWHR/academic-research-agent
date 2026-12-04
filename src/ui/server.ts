@@ -1,9 +1,9 @@
 // Local-only Web UI server. It binds loopback, authenticates with a startup token, accepts only
 // candidate ids from server-held search snapshots, and serves files that appear in the manifest.
 
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, readFile, realpath, stat } from "node:fs/promises";
+import { mkdir, open, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -11,31 +11,36 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AppConfig } from "../config.ts";
 import { displayPath } from "../config.ts";
-import type {
-	DownloadCandidate,
-	DownloadEvent,
-	DownloadPlan,
-	DownloadResult,
-	DownloadSummary,
-} from "../domain/download.ts";
+import type { DownloadCandidate, DownloadEvent, DownloadPlan, DownloadResult, DownloadSummary } from "../domain/download.ts";
 import { DownloadPathError, fileIdFor, fromPosixRelative } from "../domain/download-path.ts";
-import type { Paper, PdfCandidate } from "../domain/paper.ts";
+import type { KnowledgeBasePaper } from "../domain/knowledge-base.ts";
+import type { LibraryItem } from "../domain/library.ts";
+import type { PersistedCandidate } from "../domain/search-snapshot.ts";
 import type { SearchQuery, SearchSort } from "../domain/query.ts";
+import type { TaskKind, TaskRecord, TaskStatus } from "../domain/task.ts";
 import { DownloadFailure } from "../download/errors.ts";
 import type { DownloadManifest } from "../download/manifest.ts";
 import { DownloadRequestError, type DownloadService } from "../download/service.ts";
+import {
+	KnowledgeBaseError,
+	type KnowledgeBaseService,
+} from "../knowledge/knowledge-base-service.ts";
+import type { LibraryService } from "../library/library-service.ts";
+import type { HybridRetriever } from "../rag/hybrid-retriever.ts";
+import type { SearchRepository } from "../store/search-repository.ts";
+import type { TaskRepository } from "../store/task-repository.ts";
 import type { PaperSearcher, SearchOutcome } from "../search/service.ts";
 
 const SESSION_COOKIE = "research_ui_session";
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const SEARCH_TTL_MS = 15 * 60 * 1000;
 const PLAN_TTL_MS = 60 * 60 * 1000;
 const EXECUTION_TTL_MS = 60 * 60 * 1000;
-const MAX_SEARCHES = 10;
 const MAX_PLANS = 20;
 const MAX_EXECUTIONS = 20;
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_EVENTS = 5000;
+/** Overall deadline for an interactive search, including provider retries. */
+const SEARCH_DEADLINE_MS = 30_000;
 
 const DEFAULT_PUBLIC_DIR = fileURLToPath(new URL("./public/", import.meta.url));
 
@@ -52,14 +57,23 @@ const PAGE_CSP =
 
 export interface UiServerOptions {
 	readonly searcher: PaperSearcher;
+	readonly searches: SearchRepository;
 	readonly downloads: DownloadService;
+	readonly library: LibraryService;
 	readonly manifest: DownloadManifest;
 	readonly config: AppConfig;
+	/** Optional: enqueue a parse job after a download. The CLI wires this to TaskRunner. */
+	readonly enqueueParse?: (fileId: string, options?: { readonly force?: boolean }) => void;
+	readonly knowledgeBases?: KnowledgeBaseService;
+	readonly retriever?: HybridRetriever;
+	readonly tasks?: TaskRepository;
 	readonly port?: number;
 	readonly host?: "127.0.0.1";
 	readonly publicDir?: string;
 	/** Test-only override. Production callers let the server generate one. */
 	readonly token?: string;
+	/** Overall search deadline; tests shorten it. Defaults to 30 s. */
+	readonly searchTimeoutMs?: number;
 }
 
 export interface UiServerHandle {
@@ -67,19 +81,6 @@ export interface UiServerHandle {
 	readonly token: string;
 	readonly port: number;
 	close(): Promise<void>;
-}
-
-interface SnapshotCandidate {
-	readonly candidateId: string;
-	readonly paper: Paper;
-	readonly candidate: PdfCandidate;
-}
-
-interface SearchSnapshot {
-	readonly id: string;
-	readonly createdAt: number;
-	readonly papers: readonly Paper[];
-	readonly candidates: ReadonlyMap<string, SnapshotCandidate>;
 }
 
 interface PlanRecord {
@@ -116,7 +117,6 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 	const token = options.token ?? randomBytes(32).toString("base64url");
 	const publicDir = options.publicDir ?? DEFAULT_PUBLIC_DIR;
 	const sessions = new Map<string, number>();
-	const searches = new Map<string, SearchSnapshot>();
 	const plans = new Map<string, PlanRecord>();
 	const executions = new Map<string, ExecutionRecord>();
 
@@ -171,7 +171,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 		const pathname = url.pathname;
 
 		if (pathname.startsWith("/api/")) {
-			await handleApi(method, pathname, request, response);
+			await handleApi(method, pathname, url, request, response);
 			return;
 		}
 		handleStatic(method, pathname, response);
@@ -180,6 +180,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 	async function handleApi(
 		method: string,
 		pathname: string,
+		url: URL,
 		request: IncomingMessage,
 		response: ServerResponse,
 	): Promise<void> {
@@ -222,7 +223,78 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 				conflict: options.config.downloadConflict,
 				maxBytes: options.config.downloadMaxBytes,
 				concurrency: options.config.downloadConcurrency,
+				knowledgeBasesEnabled: options.knowledgeBases !== undefined,
+				embeddingEnabled: options.knowledgeBases?.embeddingEnabled ?? false,
+				...(options.knowledgeBases?.embeddingModel === undefined
+					? {}
+					: { embeddingModel: options.knowledgeBases.embeddingModel }),
 			});
+			return;
+		}
+
+		if (pathname === "/api/library" && method === "GET") {
+			handleLibrary(response);
+			return;
+		}
+
+		if (pathname === "/api/uploads" && method === "POST") {
+			await handleUpload(request, response);
+			return;
+		}
+
+		if (pathname === "/api/library/remove" && method === "POST") {
+			await handleLibraryRemove(request, response);
+			return;
+		}
+
+		if (pathname === "/api/library/reparse" && method === "POST") {
+			await handleLibraryReparse(request, response);
+			return;
+		}
+
+		if (pathname === "/api/knowledge-bases" && method === "GET") {
+			sendJson(response, 200, { bases: requireKnowledgeBases().list() });
+			return;
+		}
+
+		if (pathname === "/api/knowledge-bases/create" && method === "POST") {
+			await handleKnowledgeBaseCreate(request, response);
+			return;
+		}
+
+		if (pathname === "/api/knowledge-bases/remove" && method === "POST") {
+			await handleKnowledgeBaseRemove(request, response);
+			return;
+		}
+
+		if (pathname === "/api/knowledge-bases/papers/add" && method === "POST") {
+			await handleKnowledgeBaseAddPapers(request, response);
+			return;
+		}
+
+		if (pathname === "/api/knowledge-bases/papers/remove" && method === "POST") {
+			await handleKnowledgeBaseRemovePaper(request, response);
+			return;
+		}
+
+		if (pathname === "/api/knowledge-bases/reindex" && method === "POST") {
+			await handleKnowledgeBaseReindex(request, response);
+			return;
+		}
+
+		if (pathname === "/api/knowledge-bases/retrieve" && method === "POST") {
+			await handleKnowledgeBaseRetrieve(request, response);
+			return;
+		}
+
+		const knowledgeBaseDetail = /^\/api\/knowledge-bases\/([^/]+)$/.exec(pathname);
+		if (knowledgeBaseDetail !== null && method === "GET") {
+			handleKnowledgeBaseDetail(knowledgeBaseDetail[1] ?? "", response);
+			return;
+		}
+
+		if (pathname === "/api/tasks" && method === "GET") {
+			handleTasks(url, response);
 			return;
 		}
 
@@ -263,6 +335,327 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 		throw new HttpProblem(404, "Not found");
 	}
 
+	function handleLibrary(response: ServerResponse): void {
+		const indexByPaperKey = new Map<string, KnowledgeBasePaper>();
+		if (options.knowledgeBases !== undefined) {
+			const detail = options.knowledgeBases.get(options.knowledgeBases.ensureDefault().id);
+			for (const paper of detail?.papers ?? []) indexByPaperKey.set(paper.paperKey, paper);
+		}
+		sendJson(response, 200, {
+			items: options.library
+				.list()
+				.map((item) => libraryView(item, indexByPaperKey.get(item.paperKey))),
+		});
+	}
+
+	async function handleLibraryRemove(
+		request: IncomingMessage,
+		response: ServerResponse,
+	): Promise<void> {
+		const body = bodyRecord(await readJson(request));
+		const paperKey = requiredString(body.paperKey, "paperKey", 1, 500);
+		const removed = options.library.remove(paperKey);
+		sendJson(response, 200, { paperKey, removed });
+	}
+
+	async function handleUpload(
+		request: IncomingMessage,
+		response: ServerResponse,
+	): Promise<void> {
+		const maxBytes = options.config.downloadMaxBytes;
+		const declared = Number(request.headers["content-length"] ?? Number.NaN);
+		if (Number.isFinite(declared) && declared > maxBytes) {
+			throw new HttpProblem(413, `The PDF is larger than the ${maxBytes}-byte limit`);
+		}
+		const rawName = Array.isArray(request.headers["x-file-name"])
+			? request.headers["x-file-name"][0]
+			: request.headers["x-file-name"];
+		const uploadedTitle = titleFromUploadName(rawName);
+
+		const uploadsDir = path.join(options.downloads.root, "uploads");
+		await mkdir(uploadsDir, { recursive: true });
+		const tempPath = path.join(
+			uploadsDir,
+			`.upload-${randomBytes(12).toString("hex")}.part`,
+		);
+		const handle = await open(tempPath, "wx", 0o600);
+		const hash = createHash("sha256");
+		let bytes = 0;
+		let magic = Buffer.alloc(0);
+		try {
+			for await (const chunk of request) {
+				const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+				bytes += buffer.byteLength;
+				if (bytes > maxBytes) {
+					throw new HttpProblem(413, `The PDF is larger than the ${maxBytes}-byte limit`);
+				}
+				if (magic.byteLength < 5) {
+					magic = Buffer.concat([magic, buffer.subarray(0, 5 - magic.byteLength)]);
+				}
+				hash.update(buffer);
+				await handle.write(buffer);
+			}
+			await handle.close();
+			if (bytes === 0) throw new HttpProblem(400, "The uploaded file is empty");
+			if (magic.toString("latin1") !== "%PDF-") {
+				throw new HttpProblem(415, "Only PDF files can be uploaded");
+			}
+
+			const sha256 = hash.digest("hex");
+			// Identical bytes are the same document even if the filename or source differs.
+			const existingItem = options.library.findBySha256(sha256);
+			const paperKey = existingItem?.paperKey ?? `upload:${sha256}`;
+			const title = existingItem?.title ?? uploadedTitle;
+			const relativePath = `uploads/${sha256}.pdf`;
+			const destination = path.join(options.downloads.root, ...relativePath.split("/"));
+			let duplicate = false;
+			try {
+				await stat(destination);
+				duplicate = true;
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			}
+			if (duplicate) {
+				await unlink(tempPath).catch(() => {});
+			} else {
+				try {
+					await rename(tempPath, destination);
+				} catch (error) {
+					if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+						duplicate = true;
+						await unlink(tempPath).catch(() => {});
+					} else {
+						throw error;
+					}
+				}
+			}
+
+			const now = new Date().toISOString();
+			await options.manifest.load();
+			if (!options.manifest.entries().some((entry) => entry.path === relativePath)) {
+				await options.manifest.append({
+					paperKey,
+					title,
+					url: "upload://local",
+					finalUrl: "upload://local",
+					sha256,
+					bytes,
+					path: relativePath,
+					downloadedAt: now,
+				});
+			}
+			const libraryItem = options.library.registerUpload({
+				paperKey,
+				title,
+				relativePath,
+				sha256,
+				bytes,
+				uploadedAt: now,
+			});
+			if (libraryItem.file !== undefined) options.enqueueParse?.(libraryItem.file.id);
+			sendJson(response, 201, {
+				paperKey,
+				fileId: fileIdFor(relativePath),
+				title,
+				bytes,
+				duplicate,
+				queued: libraryItem.file !== undefined && options.enqueueParse !== undefined,
+			});
+		} catch (error) {
+			await handle.close().catch(() => {});
+			await unlink(tempPath).catch(() => {});
+			throw error;
+		}
+	}
+
+	async function handleLibraryReparse(
+		request: IncomingMessage,
+		response: ServerResponse,
+	): Promise<void> {
+		const body = bodyRecord(await readJson(request));
+		const paperKey = requiredString(body.paperKey, "paperKey", 1, 500);
+		const item = options.library.get(paperKey);
+		if (item?.file === undefined) {
+			throw new HttpProblem(400, "This paper has no PDF in the library");
+		}
+		if (options.enqueueParse === undefined) {
+			throw new HttpProblem(501, "PDF parsing is not configured");
+		}
+		options.enqueueParse(item.file.id, { force: true });
+		sendJson(response, 202, { paperKey, fileId: item.file.id, queued: true });
+	}
+
+	function requireKnowledgeBases(): KnowledgeBaseService {
+		if (options.knowledgeBases === undefined) {
+			throw new HttpProblem(501, "Knowledge bases are not configured");
+		}
+		return options.knowledgeBases;
+	}
+
+	function requireRetriever(): HybridRetriever {
+		if (options.retriever === undefined) {
+			throw new HttpProblem(501, "Retrieval is not configured");
+		}
+		return options.retriever;
+	}
+
+	function knowledgeBaseProblem(error: unknown): never {
+		if (error instanceof KnowledgeBaseError) throw new HttpProblem(error.status, error.message);
+		throw error;
+	}
+
+	async function handleKnowledgeBaseCreate(
+		request: IncomingMessage,
+		response: ServerResponse,
+	): Promise<void> {
+		const service = requireKnowledgeBases();
+		const body = bodyRecord(await readJson(request));
+		const name = requiredString(body.name, "name", 1, 120);
+		const description =
+			body.description === undefined
+				? undefined
+				: requiredString(body.description, "description", 0, 1_000);
+		try {
+			sendJson(
+				response,
+				201,
+				service.create({
+					name,
+					...(description === undefined ? {} : { description }),
+				}),
+			);
+		} catch (error) {
+			knowledgeBaseProblem(error);
+		}
+	}
+
+	async function handleKnowledgeBaseRemove(
+		request: IncomingMessage,
+		response: ServerResponse,
+	): Promise<void> {
+		const service = requireKnowledgeBases();
+		const body = bodyRecord(await readJson(request));
+		const knowledgeBaseId = requiredString(body.knowledgeBaseId, "knowledgeBaseId", 1, 64);
+		try {
+			sendJson(response, 200, {
+				knowledgeBaseId,
+				removed: service.remove(knowledgeBaseId),
+			});
+		} catch (error) {
+			knowledgeBaseProblem(error);
+		}
+	}
+
+	function handleKnowledgeBaseDetail(id: string, response: ServerResponse): void {
+		const detail = requireKnowledgeBases().get(id);
+		if (detail === undefined) throw new HttpProblem(404, "Knowledge base not found");
+		sendJson(response, 200, detail);
+	}
+
+	async function handleKnowledgeBaseAddPapers(
+		request: IncomingMessage,
+		response: ServerResponse,
+	): Promise<void> {
+		const service = requireKnowledgeBases();
+		const body = bodyRecord(await readJson(request));
+		const knowledgeBaseId = requiredString(body.knowledgeBaseId, "knowledgeBaseId", 1, 64);
+		const paperKeys = requiredKeyArray(body.paperKeys, 1, 100);
+		try {
+			const result = service.addPapers(knowledgeBaseId, paperKeys);
+			sendJson(response, 200, { knowledgeBaseId, ...result });
+		} catch (error) {
+			knowledgeBaseProblem(error);
+		}
+	}
+
+	async function handleKnowledgeBaseRemovePaper(
+		request: IncomingMessage,
+		response: ServerResponse,
+	): Promise<void> {
+		const service = requireKnowledgeBases();
+		const body = bodyRecord(await readJson(request));
+		const knowledgeBaseId = requiredString(body.knowledgeBaseId, "knowledgeBaseId", 1, 64);
+		const paperKey = requiredString(body.paperKey, "paperKey", 1, 500);
+		try {
+			sendJson(response, 200, {
+				knowledgeBaseId,
+				paperKey,
+				removed: service.removePaper(knowledgeBaseId, paperKey),
+			});
+		} catch (error) {
+			knowledgeBaseProblem(error);
+		}
+	}
+
+	async function handleKnowledgeBaseReindex(
+		request: IncomingMessage,
+		response: ServerResponse,
+	): Promise<void> {
+		const service = requireKnowledgeBases();
+		const body = bodyRecord(await readJson(request));
+		const knowledgeBaseId = requiredString(body.knowledgeBaseId, "knowledgeBaseId", 1, 64);
+		const force = optionalBoolean(body.force, "force") ?? false;
+		try {
+			const result = service.reindex(knowledgeBaseId, { force });
+			sendJson(response, 202, { knowledgeBaseId, ...result });
+		} catch (error) {
+			knowledgeBaseProblem(error);
+		}
+	}
+
+	async function handleKnowledgeBaseRetrieve(
+		request: IncomingMessage,
+		response: ServerResponse,
+	): Promise<void> {
+		const service = requireKnowledgeBases();
+		const retriever = requireRetriever();
+		const body = bodyRecord(await readJson(request));
+		const knowledgeBaseId = requiredString(body.knowledgeBaseId, "knowledgeBaseId", 1, 64);
+		const text = requiredString(body.query, "query", 1, 500);
+		const limit = optionalInteger(body.limit, "limit", 1, 50);
+		if (service.get(knowledgeBaseId) === undefined) {
+			throw new HttpProblem(404, "Knowledge base not found");
+		}
+		const controller = new AbortController();
+		response.on("close", () => controller.abort());
+		try {
+			const result = await retriever.search({
+				knowledgeBaseId,
+				text,
+				...(limit === undefined ? {} : { limit }),
+				signal: controller.signal,
+			});
+			sendJson(response, 200, result);
+		} catch (error) {
+			if (controller.signal.aborted) throw new HttpProblem(499, "Retrieval canceled");
+			throw error;
+		}
+	}
+
+	function handleTasks(url: URL, response: ServerResponse): void {
+		const tasks = options.tasks;
+		if (tasks === undefined) throw new HttpProblem(501, "Tasks are not configured");
+		const kindParam = url.searchParams.get("kind");
+		const kind = kindParam === null ? undefined : taskKind(kindParam);
+		const statusParam = url.searchParams.get("status");
+		const status = statusParam === null ? undefined : taskStatus(statusParam);
+		const limitParam = url.searchParams.get("limit");
+		const limit = limitParam === null ? 20 : Number(limitParam);
+		if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+			throw new HttpProblem(400, "limit must be an integer between 1 and 100");
+		}
+		sendJson(response, 200, {
+			tasks: tasks
+				.list({
+					...(kind === undefined ? {} : { kind }),
+					...(status === undefined ? {} : { status }),
+					limit,
+				})
+				.map(taskView),
+		});
+	}
+
+
 	async function handleSearch(
 		request: IncomingMessage,
 		response: ServerResponse,
@@ -294,29 +687,54 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 
 		const controller = new AbortController();
 		response.on("close", () => controller.abort());
+		const deadlineMs = Math.max(1, options.searchTimeoutMs ?? SEARCH_DEADLINE_MS);
+		let timedOut = false;
+		let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+		// Race independently of provider cooperation: even a provider that ignores the abort signal
+		// can no longer leave the browser waiting on this request.
+		const deadline = new Promise<never>((_resolve, reject) => {
+			deadlineTimer = setTimeout(() => {
+				timedOut = true;
+				controller.abort(new DOMException("Search timed out", "TimeoutError"));
+				reject(new Error("Search deadline exceeded"));
+			}, deadlineMs);
+		});
 		let outcome: SearchOutcome;
 		try {
-			outcome = await options.searcher.search(query, { signal: controller.signal });
+			outcome = await Promise.race([
+				options.searcher.search(query, { signal: controller.signal }),
+				deadline,
+			]);
 		} catch (error) {
+			if (timedOut) {
+				throw new HttpProblem(
+					504,
+					`Search timed out after ${Math.round(deadlineMs / 1000)} s. ` +
+						"The source may be rate limited; try again in a moment.",
+				);
+			}
 			if (controller.signal.aborted) throw new HttpProblem(499, "Search canceled");
 			throw error;
+		} finally {
+			if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
 		}
 
-		const id = randomBytes(18).toString("base64url");
-		const candidates = new Map<string, SnapshotCandidate>();
-		const papers = outcome.papers.map((paper, paperIndex) => {
-			const views = paper.pdfCandidates.map((candidate, candidateIndex) => {
-				const candidateId = `${paperIndex}:${candidateIndex}`;
-				candidates.set(candidateId, { candidateId, paper, candidate });
-				return {
-					candidateId,
-					source: candidate.source,
-					...(candidate.license === undefined ? {} : { license: candidate.license }),
-					...(candidate.version === undefined ? {} : { version: candidate.version }),
-					host: urlHost(candidate.url),
-					displayUrl: displayUrl(candidate.url),
-				};
-			});
+		const snapshot = options.searches.create({ query, papers: outcome.papers });
+		const candidatesByPaper = new Map<string, PersistedCandidate[]>();
+		for (const candidate of snapshot.candidates) {
+			const list = candidatesByPaper.get(candidate.paperKey);
+			if (list === undefined) candidatesByPaper.set(candidate.paperKey, [candidate]);
+			else list.push(candidate);
+		}
+		const papers = snapshot.papers.map((paper) => {
+			const views = (candidatesByPaper.get(paper.key) ?? []).map((candidate) => ({
+				candidateId: candidate.id,
+				source: candidate.source,
+				...(candidate.license === undefined ? {} : { license: candidate.license }),
+				...(candidate.version === undefined ? {} : { version: candidate.version }),
+				host: urlHost(candidate.url),
+				displayUrl: displayUrl(candidate.url),
+			}));
 			return {
 				key: paper.key,
 				title: paper.title,
@@ -331,11 +749,9 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 				candidates: views,
 			};
 		});
-		searches.set(id, { id, createdAt: Date.now(), papers: outcome.papers, candidates });
-		sweep(searches, MAX_SEARCHES, (snapshot) => snapshot.createdAt, SEARCH_TTL_MS);
 
 		sendJson(response, 200, {
-			searchId: id,
+			searchId: snapshot.id,
 			papers,
 			errors: outcome.errors,
 			...(outcome.total === undefined ? {} : { total: outcome.total }),
@@ -349,7 +765,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 	): Promise<void> {
 		const body = bodyRecord(await readJson(request));
 		const searchId = requiredString(body.searchId, "searchId", 1, 64);
-		const snapshot = searches.get(searchId);
+		const snapshot = options.searches.get(searchId);
 		if (snapshot === undefined) {
 			throw new HttpProblem(410, "The search expired; run it again");
 		}
@@ -364,27 +780,28 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 							throw new HttpProblem(400, "conflict must be rename or skip");
 						})();
 		const force = optionalBoolean(body.force, "force") ?? false;
+		const papersByKey = new Map(snapshot.papers.map((paper) => [paper.key, paper]));
 
 		const selected: DownloadCandidate[] = [];
 		for (const candidateId of candidateIds) {
-			const record = snapshot.candidates.get(candidateId);
-			if (record === undefined) {
+			const record = options.searches.candidate(candidateId);
+			if (record === undefined || record.searchId !== searchId) {
+				throw new HttpProblem(400, `Unknown candidate id: ${candidateId}`);
+			}
+			const paper = papersByKey.get(record.paperKey);
+			if (paper === undefined) {
 				throw new HttpProblem(400, `Unknown candidate id: ${candidateId}`);
 			}
 			selected.push({
-				candidateId: record.candidateId,
-				paperKey: record.paper.key,
-				title: record.paper.title,
-				authors: record.paper.authors.map((author) => author.name),
-				...(record.paper.year === undefined ? {} : { year: record.paper.year }),
-				url: record.candidate.url,
-				source: record.candidate.source,
-				...(record.candidate.license === undefined
-					? {}
-					: { license: record.candidate.license }),
-				...(record.candidate.version === undefined
-					? {}
-					: { version: record.candidate.version }),
+				candidateId: record.id,
+				paperKey: record.paperKey,
+				title: paper.title,
+				authors: paper.authors.map((author) => author.name),
+				...(paper.year === undefined ? {} : { year: paper.year }),
+				url: record.url,
+				source: record.source,
+				...(record.license === undefined ? {} : { license: record.license }),
+				...(record.version === undefined ? {} : { version: record.version }),
 			});
 		}
 
@@ -446,7 +863,21 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 		void options.downloads
 			.execute(record.plan, {
 				signal: execution.controller.signal,
-				onEvent: (event) => publish(execution, event),
+				onEvent: (event) => {
+					publish(execution, event);
+					if (event.type === "item_done") {
+						try {
+							registerLibraryItem(record.plan, event.result);
+						} catch (error) {
+							publish(execution, {
+								type: "error",
+								message: `Library update failed: ${
+									error instanceof Error ? error.message : String(error)
+								}`,
+							});
+						}
+					}
+				},
 			})
 			.then(() => {
 				execution.status = "completed";
@@ -614,6 +1045,37 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 		stream.pipe(response);
 	}
 
+	function registerLibraryItem(plan: DownloadPlan, result: DownloadResult): void {
+		if (result.status !== "downloaded" && result.status !== "skipped_duplicate") return;
+		if (result.relativePath === undefined) return;
+		const item = plan.items.find((entry) => entry.candidateId === result.candidateId);
+		if (item === undefined) return;
+		const common = {
+			paperKey: item.paperKey,
+			title: item.title,
+			url: item.url,
+			...(item.license === undefined ? {} : { license: item.license }),
+		};
+		if (
+			result.status === "downloaded" &&
+			result.sha256 !== undefined &&
+			result.bytes !== undefined
+		) {
+			const libraryItem = options.library.registerDownloaded({
+				...common,
+				relativePath: result.relativePath,
+				sha256: result.sha256,
+				bytes: result.bytes,
+				sourceUrl: item.url,
+				finalUrl: item.url,
+			});
+			if (libraryItem.file !== undefined) options.enqueueParse?.(libraryItem.file.id);
+			return;
+		}
+		const libraryItem = options.library.registerPaper(common);
+		if (libraryItem.file !== undefined) options.enqueueParse?.(libraryItem.file.id);
+	}
+
 	function publish(execution: ExecutionRecord, event: DownloadEvent): void {
 		if (event.type === "summary") execution.summaryEmitted = true;
 		execution.events.push(event);
@@ -769,6 +1231,65 @@ function requiredStringArray(value: unknown, min: number, max: number): string[]
 	return result;
 }
 
+function requiredKeyArray(value: unknown, min: number, max: number): string[] {
+	if (!Array.isArray(value) || value.length < min || value.length > max) {
+		throw new HttpProblem(400, `Expected an array of ${min}-${max} paper keys`);
+	}
+	const result: string[] = [];
+	for (const item of value) {
+		if (typeof item !== "string") {
+			throw new HttpProblem(400, "Paper keys must be strings");
+		}
+		const key = item.trim();
+		if (key.length === 0 || key.length > 500) {
+			throw new HttpProblem(400, "Paper keys must be 1-500 characters");
+		}
+		result.push(key);
+	}
+	return result;
+}
+
+const TASK_KINDS: ReadonlySet<string> = new Set([
+	"download",
+	"parse",
+	"embed",
+	"index",
+	"agent_run",
+]);
+const TASK_STATUSES: ReadonlySet<string> = new Set([
+	"queued",
+	"running",
+	"succeeded",
+	"failed",
+	"canceled",
+	"interrupted",
+]);
+
+function taskKind(value: string): TaskKind {
+	if (!TASK_KINDS.has(value)) throw new HttpProblem(400, `Unknown task kind: ${value}`);
+	return value as TaskKind;
+}
+
+function taskStatus(value: string): TaskStatus {
+	if (!TASK_STATUSES.has(value)) throw new HttpProblem(400, `Unknown task status: ${value}`);
+	return value as TaskStatus;
+}
+
+function taskView(task: TaskRecord): unknown {
+	return {
+		id: task.id,
+		kind: task.kind,
+		status: task.status,
+		title: task.title,
+		...(task.progress === undefined ? {} : { progress: task.progress }),
+		...(task.result === undefined ? {} : { result: task.result }),
+		...(task.error === undefined ? {} : { error: task.error }),
+		createdAt: task.createdAt,
+		...(task.startedAt === undefined ? {} : { startedAt: task.startedAt }),
+		...(task.finishedAt === undefined ? {} : { finishedAt: task.finishedAt }),
+	};
+}
+
 function optionalInteger(
 	value: unknown,
 	name: string,
@@ -825,6 +1346,72 @@ function planView(plan: DownloadPlan): unknown {
 			skipped: items.filter((item) => item.action.startsWith("skip_")).length,
 			blocked: items.filter((item) => item.action === "blocked").length,
 		},
+	};
+}
+
+function titleFromUploadName(raw: string | undefined): string {
+	let name = "upload.pdf";
+	if (raw !== undefined && raw.length > 0) {
+		try {
+			name = decodeURIComponent(raw);
+		} catch {
+			name = raw;
+		}
+	}
+	const base = path.basename(name).replace(/[\u0000-\u001f<>:"/\\|?*]/g, "_");
+	const title = base
+		.replace(/\.pdf$/i, "")
+		.replace(/[_-]+/g, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+	return (title.length === 0 ? "Untitled paper" : title).slice(0, 300);
+}
+
+function libraryView(item: LibraryItem, index?: KnowledgeBasePaper): unknown {
+	return {
+		paperKey: item.paperKey,
+		title: item.title,
+		authors: item.authors.map((author) => author.name),
+		...(item.year === undefined ? {} : { year: item.year }),
+		...(item.venue === undefined ? {} : { venue: item.venue }),
+		tags: item.tags,
+		...(item.notes === undefined ? {} : { notes: item.notes }),
+		addedAt: item.addedAt,
+		...(item.file === undefined
+			? {}
+			: {
+					file: {
+						relativePath: item.file.relativePath,
+						bytes: item.file.bytes,
+						sha256: item.file.sha256,
+						downloadedAt: item.file.downloadedAt,
+						fileId: fileIdFor(item.file.relativePath),
+					},
+				}),
+		...(item.document === undefined
+			? {}
+			: {
+					document: {
+						id: item.document.id,
+						status: item.document.status,
+						...(item.document.pageCount === undefined
+							? {}
+							: { pageCount: item.document.pageCount }),
+						chunkCount: item.document.chunkCount,
+						...(item.document.error === undefined
+							? {}
+							: { error: item.document.error }),
+					},
+				}),
+		...(index === undefined
+			? {}
+			: {
+					index: {
+						state: index.state,
+						chunkCount: index.chunkCount,
+						embeddedChunkCount: index.embeddedChunkCount,
+					},
+				}),
 	};
 }
 

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { isBlockedAddress, normalizeUrlKey, resolvePinnedAddress, validateTargetUrl } from "../src/download/url-guard.ts";
+import {
+	createPinnedLookup,
+	isBlockedAddress,
+	normalizeUrlKey,
+	resolvePinnedAddress,
+	validateTargetUrl,
+} from "../src/download/url-guard.ts";
 import { DownloadFailure } from "../src/download/errors.ts";
 
 function failureCode(run: () => unknown): string | undefined {
@@ -80,6 +86,34 @@ describe("URL guard", () => {
 		await expect(
 			resolvePinnedAddress("127.0.0.1", { allowPrivateAddresses: true }),
 		).resolves.toEqual({ address: "127.0.0.1", family: 4 });
+	});
+
+	it("returns every address when the socket lookup asks for all", async () => {
+		const lookup = createPinnedLookup({ allowPrivateAddresses: true });
+		const addresses = await new Promise<Array<{ address: string; family: number }>>(
+			(resolve, reject) => {
+				lookup("localhost", { all: true }, (error, result) => {
+					if (error) reject(error);
+					else resolve(Array.isArray(result) ? result : []);
+				});
+			},
+		);
+		expect(addresses.length).toBeGreaterThan(0);
+		for (const entry of addresses) {
+			expect(typeof entry.address).toBe("string");
+			expect([4, 6]).toContain(entry.family);
+		}
+
+		const single = await new Promise<{ address: string; family?: number }>(
+			(resolve, reject) => {
+				lookup("localhost", {}, (error, address, family) => {
+					if (error) reject(error);
+					else resolve({ address: address as string, family });
+				});
+			},
+		);
+		expect(typeof single.address).toBe("string");
+		expect([4, 6]).toContain(single.family);
 	});
 
 	it("normalizes URL keys for duplicate detection", () => {

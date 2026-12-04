@@ -77,9 +77,83 @@ describe("OpenAlexProvider", () => {
 		expect(url.searchParams.get("per-page")).toBe("5");
 		expect(url.searchParams.get("page")).toBe("1");
 		expect(url.searchParams.get("select")).toContain("abstract_inverted_index");
+		expect(url.searchParams.get("select")).toContain("locations");
 		expect(url.searchParams.get("filter")).toBeNull();
 		expect(url.searchParams.get("mailto")).toBeNull();
+		expect(url.searchParams.get("api_key")).toBeNull();
 		expect(request?.headers?.["x-api-key"]).toBeUndefined();
+	});
+
+	it("finds a PDF in a secondary location when the best OA location has none", async () => {
+		const body = JSON.stringify({
+			meta: { count: 1 },
+			results: [
+				{
+					id: "https://openalex.org/W3021395926",
+					title: "6GCVAE: Gated Convolutional Variational Autoencoder for IPv6 Target Generation",
+					doi: "https://doi.org/10.1007/978-3-030-47426-3_47",
+					ids: {
+						doi: "https://doi.org/10.1007/978-3-030-47426-3_47",
+						arxiv: "https://arxiv.org/abs/2204.09425",
+					},
+					open_access: {
+						is_oa: true,
+						oa_url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC7206168/",
+					},
+					best_oa_location: {
+						landing_page_url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC7206168/",
+						pdf_url: null,
+					},
+					primary_location: {
+						landing_page_url: "https://doi.org/10.1007/978-3-030-47426-3_47",
+						pdf_url: null,
+					},
+					locations: [
+						{
+							landing_page_url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC7206168/",
+							pdf_url: null,
+						},
+						{
+							landing_page_url: "http://arxiv.org/abs/2204.09425",
+							pdf_url: "https://arxiv.org/pdf/2204.09425",
+							license: "cc-by",
+						},
+					],
+				},
+			],
+		});
+		const { client } = httpReturning(body);
+
+		const page = await new OpenAlexProvider().search(
+			{ text: "6GCVAE", limit: 1 },
+			{ http: client },
+		);
+
+		const paper = page.papers[0];
+		expect(paper?.isOpenAccess).toBe(true);
+		expect(paper?.identifiers.arxivId).toBe("2204.09425");
+		expect(paper?.pdfCandidates).toEqual([
+			{
+				url: "https://arxiv.org/pdf/2204.09425",
+				source: "openalex",
+				license: "cc-by",
+				version: "unknown",
+			},
+		]);
+	});
+
+	it("sends a configured API key in the query and header", async () => {
+		const { client, requests } = httpReturning(await fixtureText("openalex-empty.json"));
+		const provider = new OpenAlexProvider();
+
+		await provider.search(
+			{ text: "retrieval augmented generation", limit: 5 },
+			{ http: client, apiKey: "openalex-secret" },
+		);
+
+		const url = new URL(requests[0]?.url ?? "");
+		expect(url.searchParams.get("api_key")).toBe("openalex-secret");
+		expect(requests[0]?.headers?.["x-api-key"]).toBe("openalex-secret");
 	});
 
 	it("maps filters, sort, and the polite-pool email", async () => {

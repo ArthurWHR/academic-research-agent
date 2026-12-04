@@ -7,6 +7,9 @@ import { loadConfig } from "../config.ts";
 import type { SearchSort } from "../domain/query.ts";
 import { createSearchService } from "../search/factory.ts";
 import { formatSearchOutcome } from "../tools/paper-search.ts";
+import { installProxyFromEnv } from "../transport/proxy.ts";
+
+installProxyFromEnv();
 
 const args = process.argv.slice(2);
 const words: string[] = [];

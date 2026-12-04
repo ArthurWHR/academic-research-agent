@@ -8,14 +8,29 @@ import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT } from "./domain/query.ts";
 import { DEFAULT_OPENALEX_BASE_URL } from "./search/providers/openalex.ts";
 import { DEFAULT_SEMANTIC_SCHOLAR_BASE_URL } from "./search/providers/semantic-scholar.ts";
 
+export interface EmbeddingSettings {
+	readonly baseUrl: string;
+	readonly model: string;
+	readonly apiKey?: string;
+	readonly dimensions?: number;
+	readonly batchSize: number;
+	readonly timeoutMs: number;
+	readonly maxAttempts: number;
+}
+
 export interface AppConfig {
 	readonly openAlexBaseUrl: string;
 	readonly openAlexMailto?: string;
+	readonly openAlexApiKey?: string;
 	readonly semanticScholarApiKey?: string;
 	readonly semanticScholarBaseUrl: string;
 	readonly httpTimeoutMs: number;
 	readonly httpMaxAttempts: number;
 	readonly defaultLimit: number;
+	readonly dataDir: string;
+	readonly dbPath: string;
+	readonly parseMaxPages: number;
+	readonly embedding?: EmbeddingSettings;
 	readonly downloadRoot: string;
 	readonly downloadConcurrency: number;
 	readonly downloadMaxBytes: number;
@@ -27,16 +42,49 @@ export interface AppConfig {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 	const apiKey = env.SEMANTIC_SCHOLAR_API_KEY;
+	const openAlexApiKey = normalizeOpenAlexKey(env.OPENALEX_API_KEY);
 	const mailto = env.OPENALEX_MAILTO?.trim();
 	const openAlexBaseUrl = env.OPENALEX_BASE_URL?.trim();
 	const semanticScholarBaseUrl = env.SEMANTIC_SCHOLAR_BASE_URL?.trim();
 	const downloadRoot = env.RESEARCH_DOWNLOAD_ROOT?.trim();
+	const dataDirRaw = env.RESEARCH_DATA_DIR?.trim();
+	const dbPathRaw = env.RESEARCH_DB_PATH?.trim();
+	const dataDir =
+		dataDirRaw === undefined || dataDirRaw.length === 0
+			? path.resolve("data")
+			: path.resolve(expandHome(dataDirRaw));
+	const embeddingBaseUrl = env.RESEARCH_EMBEDDING_BASE_URL?.trim();
+	const embeddingModel = env.RESEARCH_EMBEDDING_MODEL?.trim();
+	const embeddingApiKey = env.RESEARCH_EMBEDDING_API_KEY?.trim();
+	const embeddingDimensions = optionalIntEnv(env.RESEARCH_EMBEDDING_DIMENSIONS, 1, 16_384);
+	const embedding: EmbeddingSettings | undefined =
+		embeddingBaseUrl === undefined ||
+		embeddingBaseUrl.length === 0 ||
+		embeddingModel === undefined ||
+		embeddingModel.length === 0
+			? undefined
+			: {
+					baseUrl: embeddingBaseUrl,
+					model: embeddingModel,
+					...(embeddingApiKey === undefined || embeddingApiKey.length === 0
+						? {}
+						: { apiKey: embeddingApiKey }),
+					...(embeddingDimensions === undefined
+						? {}
+						: { dimensions: embeddingDimensions }),
+					batchSize: intEnv(env.RESEARCH_EMBEDDING_BATCH_SIZE, 16, 1, 128),
+					timeoutMs: intEnv(env.RESEARCH_EMBEDDING_TIMEOUT_MS, 30_000, 1_000, 300_000),
+					maxAttempts: intEnv(env.RESEARCH_EMBEDDING_MAX_ATTEMPTS, 3, 1, 10),
+				};
 	return {
 		openAlexBaseUrl:
 			openAlexBaseUrl === undefined || openAlexBaseUrl.length === 0
 				? DEFAULT_OPENALEX_BASE_URL
 				: openAlexBaseUrl,
 		...(mailto === undefined || mailto.length === 0 ? {} : { openAlexMailto: mailto }),
+		...(openAlexApiKey === undefined || openAlexApiKey.length === 0
+			? {}
+			: { openAlexApiKey }),
 		...(apiKey === undefined || apiKey.trim().length === 0
 			? {}
 			: { semanticScholarApiKey: apiKey.trim() }),
@@ -47,6 +95,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 		httpTimeoutMs: intEnv(env.RESEARCH_HTTP_TIMEOUT_MS, 15_000, 1_000, 120_000),
 		httpMaxAttempts: intEnv(env.RESEARCH_HTTP_MAX_ATTEMPTS, 3, 1, 10),
 		defaultLimit: intEnv(env.RESEARCH_DEFAULT_LIMIT, DEFAULT_SEARCH_LIMIT, 1, MAX_SEARCH_LIMIT),
+		dataDir,
+		dbPath:
+			dbPathRaw === undefined || dbPathRaw.length === 0
+				? path.join(dataDir, "research.db")
+				: path.resolve(expandHome(dbPathRaw)),
+		parseMaxPages: intEnv(env.RESEARCH_PARSE_MAX_PAGES, 500, 1, 5_000),
+		...(embedding === undefined ? {} : { embedding }),
 		downloadRoot:
 			downloadRoot === undefined || downloadRoot.length === 0
 				? path.resolve("downloads")
@@ -71,10 +126,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 	};
 }
 
+/** OpenAlex's dashboard may show keys with an `openalex:` label; the API expects the bare value. */
+function normalizeOpenAlexKey(value: string | undefined): string | undefined {
+	const trimmed = value?.trim();
+	if (trimmed === undefined || trimmed.length === 0) return undefined;
+	return trimmed.replace(/^openalex:/i, "");
+}
+
 function intEnv(value: string | undefined, fallback: number, min: number, max: number): number {
 	if (value === undefined || value.trim().length === 0) return fallback;
 	const parsed = Number(value);
 	if (!Number.isFinite(parsed)) return fallback;
+	return Math.min(max, Math.max(min, Math.trunc(parsed)));
+}
+
+function optionalIntEnv(value: string | undefined, min: number, max: number): number | undefined {
+	if (value === undefined || value.trim().length === 0) return undefined;
+	const parsed = Number(value);
+	if (!Number.isFinite(parsed)) return undefined;
 	return Math.min(max, Math.max(min, Math.trunc(parsed)));
 }
 

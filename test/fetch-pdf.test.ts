@@ -96,8 +96,29 @@ describe("NodePdfFetcher", () => {
 		expect(await readFile(result.tempPath)).toEqual(PDF);
 	});
 
-	it("follows redirects and reports the final URL", async () => {
-		const server = await startServer((request, response) => {
+	it("downloads through the hostname lookup path", async () => {
+		const server = await startServer((_request, response) => {
+			response.writeHead(200, {
+				"content-type": "application/pdf",
+				"content-length": String(PDF.length),
+			});
+			response.end(PDF);
+		});
+		const directory = await tempDirectory();
+
+		// Node's autoSelectFamily calls the pinned lookup with `all: true`; returning a single
+		// address there used to fail with "Invalid IP address: undefined".
+		const result = await new NodePdfFetcher().download(
+			makeRequest(server.port, directory, "/ok.pdf", {
+				url: `http://localhost:${server.port}/ok.pdf`,
+			}),
+		);
+
+		expect(result.bytes).toBe(PDF.length);
+		expect(result.finalUrl).toBe(`http://localhost:${server.port}/ok.pdf`);
+	});
+
+	it("follows redirects and reports the final URL", async () => {		const server = await startServer((request, response) => {
 			if (request.url === "/redirect") {
 				response.writeHead(302, { location: "/ok.pdf" });
 				response.end();
