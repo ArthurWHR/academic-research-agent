@@ -3,7 +3,7 @@
 	"version": "0.1.0",
 	"private": true,
 	"type": "module",
-	"description": "Modular academic research agent built on pi-agent-core. Paper search, explicit PDF download, library, PDF parsing and hybrid knowledge-base retrieval.",
+	"description": "Local-first academic research workspace: PDF upload, parsing, hybrid retrieval, and cited research chat.",
 	"engines": {
 		"node": ">=22.19.0"
 	},

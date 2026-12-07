@@ -14,7 +14,8 @@ In scope:
 - A retrieval interface that returns everything a citation needs.
 - A bilingual UI section plus a small retrieval debug surface.
 
-Out of scope: answer generation, agent tools for RAG, ANN indexes, OCR, rerankers, explicit
+Out of scope: answer generation (implemented separately in Phase 5, see
+[phase5-answer.md](phase5-answer.md)), agent tools for RAG, ANN indexes, OCR, rerankers, explicit
 data purge/GC, multi-user isolation.
 
 **Local-first update:** a built-in knowledge base named `My Library` now backs the Library page.

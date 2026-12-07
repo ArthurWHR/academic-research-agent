@@ -22,17 +22,18 @@ Implemented:
 - A Library view listing downloaded papers with file metadata and a soft-remove action.
 - PDF parsing with `unpdf`: page-preserving text extraction, heuristic section detection, and section-aware chunks stored in `documents / document_pages / sections / chunks` with FTS5.
 - Knowledge bases with many-to-many membership, OpenAI-compatible embeddings, per-paper indexing tasks, and hybrid BM25 + vector retrieval fused with RRF; without an embedding key the same bases run keyword-only.
+- Cited research chat: retrieval-grounded answers, validated chunk citations, SSE streaming, persisted conversations, and clickable PDF page links.
 - A small in-process task runner that parses in a worker thread and indexes embeddings; parse and index status are visible and retryable.
 - URL safety checks (private addresses, redirects, DNS pinning), bounded streaming, PDF magic-byte validation, atomic placement, and a JSONL manifest.
 - Offline tests: fake providers, recorded fixtures, injected HTTP, a local fake HTTP server, and no network.
 
 Not implemented:
 
-- Answer generation and citation rendering over retrieved passages (Phase 5).
+- An agent-facing RAG tool (Research Chat is UI-only for now).
 - OCR for scanned PDFs; those are reported as `no_text`.
 - ANN vector indexes; retrieval currently scans vectors in SQLite and logs scan counts and timings.
 - Caching or resumable downloads.
-- Remote access, multi-user accounts, or a model-facing knowledge-base tool.
+- Remote access or multi-user accounts.
 
 ## Architecture
 
@@ -107,6 +108,13 @@ src/rag/             retrieval and indexing
   fts-query.ts         safe FTS5 MATCH construction
   rrf.ts               reciprocal rank fusion
 
+src/answer/          cited answers
+  model.ts             ChatModel streaming port and typed failures
+  pi-chat-model.ts     OpenCode Go adapter (Pi provider, session header)
+  answer-service.ts    retrieve, prompt, stream, validate, persist
+  citations.ts         [n] extraction and snapshot validation
+  prompt.ts            source-fenced RAG prompt
+
 src/domain/          pure data
   paper.ts             Paper, Author, Identifiers, PdfCandidate
   query.ts             SearchQuery, SearchPage, limits
@@ -120,6 +128,7 @@ src/domain/          pure data
   search-snapshot.ts   persisted search results and candidate ids
   knowledge-base.ts    knowledge base and index states
   retrieval.ts         retrieval hits and scan metrics
+  answer.ts            conversations, cited answers and stream events
 
 src/transport/       infrastructure
   http.ts              fetch injection, timeout, bounded body, retries (search JSON only)
@@ -176,10 +185,18 @@ npm ci
 | `RESEARCH_DEFAULT_LIMIT` | `10` | Default results per search |
 | `HTTPS_PROXY` / `HTTP_PROXY` | unset | Outbound proxy for search APIs and PDF downloads; `NO_PROXY` is honored |
 | `RESEARCH_USE_SYSTEM_PROXY` | `1` on Windows | Follow the Windows Internet Settings proxy when no proxy variables are set |
-| `RESEARCH_PROVIDER` | `anthropic` | Provider used by `npm run agent`: `anthropic` or `deepseek` |
-| `RESEARCH_MODEL` | per provider | Model used by `npm run agent`; defaults to `claude-sonnet-5-5` for Anthropic, `deepseek-flash` for DeepSeek |
+| `RESEARCH_PROVIDER` | `anthropic` | Provider used by `npm run agent`: `anthropic`, `deepseek` or `opencode-go` |
+| `RESEARCH_MODEL` | per provider | Model used by `npm run agent`; defaults to `claude-sonnet-5-5`, `deepseek-flash` or `deepseek-v4.1-flash` |
 | `ANTHROPIC_API_KEY` | unset | Needed only when `RESEARCH_PROVIDER=anthropic` |
-| `DEEPSEEK_API_KEY` | unset | Needed only when `RESEARCH_PROVIDER=deepseek` |
+| `DEEPSEEK_API_KEY` | unset | Needed only when `RESEARCH_PROVIDER=deepseek` (DeepSeek official API) |
+| `OPENCODE_API_KEY` | unset | Needed when `RESEARCH_PROVIDER=opencode-go` (OpenCode Go subscription) |
+| `RESEARCH_ANSWER_PROVIDER` | agent provider | Override the provider used by Research Chat |
+| `RESEARCH_ANSWER_MODEL` | agent model | Override the model used by Research Chat |
+| `RESEARCH_ANSWER_TOP_K` | `10` | Retrieved chunks per answer (1-20) |
+| `RESEARCH_ANSWER_MAX_CONTEXT_CHARS` | `12000` | Source context budget |
+| `RESEARCH_ANSWER_MAX_TOKENS` | `1200` | Answer token budget |
+| `RESEARCH_ANSWER_TIMEOUT_MS` | `60000` | Per-answer timeout |
+| `RESEARCH_ANSWER_TEMPERATURE` | `0.2` | Sampling temperature |
 | `RESEARCH_DOWNLOAD_ROOT` | `./downloads` | Download root, relative to the directory where `npm run ui` starts; the UI only accepts subdirectories |
 | `RESEARCH_DOWNLOAD_CONCURRENCY` | `2` | Total concurrent downloads (1-8) |
 | `RESEARCH_DOWNLOAD_MAX_BYTES` | `104857600` | Per-file limit (100 MB); also caps local PDF uploads |
@@ -253,6 +270,14 @@ To use a different provider for one run, override on the command line:
 RESEARCH_PROVIDER=anthropic npm run agent -- "Find recent papers about retrieval evaluation."
 ```
 
+OpenCode Go uses its own provider id and key; the base URL and required `x-opencode-session` header are built into the Pi adapter:
+
+```env
+RESEARCH_PROVIDER=opencode-go
+RESEARCH_MODEL=deepseek-v4.1-flash
+OPENCODE_API_KEY=oc_sk_...
+```
+
 The agent can call only `paper_search` in this phase. It cannot download or parse a PDF.
 
 Start the local Web UI:
@@ -272,6 +297,8 @@ The terminal prints a loopback URL with a startup token in its fragment. Open it
 Every paper in My Library is searchable from the Library page. Retrieval fuses FTS5 BM25 with vector cosine via RRF; hits show the paper, page range, section path, original passage and a PDF link at `#page=N`. Without embedding configuration the built-in index runs in keyword-only mode. Retrieval metrics are logged and returned by the API.
 
 **Collections** are additional knowledge bases. Create one, add papers from My Library, and watch each row move through `Pending / Partial / Indexed / No parsed PDF`; `Reindex` forces the current model to recompute. Collections are subsets: a paper can be in several, and vectors are shared. The built-in My Library index cannot be deleted. Index failures appear in the Collections page via `GET /api/tasks?kind=index`.
+
+**Research Chat** answers only from My Library or a selected collection. It retrieves the top chunks, streams an answer, and validates every `[n]` marker against the retrieved sources before saving. Each citation carries the paper, page range, section path, quote and `fileId`; clicking it opens the PDF at that page. Conversations are persisted in SQLite. If the library does not support an answer, the assistant refuses instead of using outside knowledge.
 
 Each vector scan logs `[retrieval] vectors scanned=… scored=… skipped=… candidates=… duration=…ms`, and the same metrics are returned by the retrieval API. This is the evidence for deciding whether an ANN index is needed later.
 
@@ -313,9 +340,9 @@ The service, tool, and agent do not change.
 
 ## Next slices
 
-Phase 5 adds answer generation with validated citations over the retrieval hits: evidence sufficiency checks, per-claim citations, and the research chat entry. `HybridRetriever` already returns chunk ids, original text, page ranges, section paths and file ids, so citations can be rendered without another storage pass. The workspace already reserves a **Research Chat** page for it.
+Phase 5 is implemented: `AnswerService`, citation validation, streaming SSE and the Research Chat page. `HybridRetriever` returns chunk ids, original text, page ranges, section paths and file ids, so citations render without another storage pass.
 
-Optional follow-ups: OCR for scanned PDFs, configurable chunk sizes, resumable uploads, and an ANN/`sqlite-vec` adapter once scan metrics justify it.
+Next slices: expose the same retrieval/answer path as an agent tool, add optional query rewriting for multi-turn questions, evaluate evidence thresholds, OCR for scanned PDFs, and an ANN/`sqlite-vec` adapter once scan metrics justify it.
 
 ## Testing
 
@@ -325,6 +352,6 @@ npm run typecheck
 npm run build
 ```
 
-Tests use `FakeProvider`, a fake `HttpClient`, recorded OpenAlex and Semantic Scholar fixtures, injected `fetch`, a fake `PdfFetcher`, a local HTTP server for download behavior and uploads, and `pdf-lib`-generated PDFs for parsing. No test performs a real network request. Live smoke testing is intentionally not part of the default suite.
+Tests use `FakeProvider`, a fake `HttpClient`, recorded OpenAlex and Semantic Scholar fixtures, injected `fetch`, a fake `PdfFetcher`, a local HTTP server for download behavior and uploads, `pdf-lib`-generated PDFs for parsing, a fake embedding provider, and a scripted `ChatModel` for cited answers. No test performs a real network request. Live smoke testing is intentionally not part of the default suite.
 
 `vitest.config.ts` selects the `vmForks` pool because Node 26.14 with Vitest 4.1.12 fails to initialize the threads/forks pools ("failed to find the current suite"). The tests themselves are pool-independent.

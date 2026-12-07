@@ -1,10 +1,12 @@
 // The only place that assembles a pi-agent-core Agent. Search itself is model-agnostic; this file
 // chooses the provider, the model, the system prompt, and the tools.
 
+import { randomUUID } from "node:crypto";
 import { Agent } from "@earendil-works/pi-agent-core";
 import { createModels, type Provider } from "@earendil-works/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
+import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
 import type { PaperSearcher } from "./search/service.ts";
 import { createPaperSearchTool } from "./tools/paper-search.ts";
 
@@ -14,11 +16,13 @@ export const DEFAULT_PROVIDER_ID = "anthropic";
 export const DEFAULT_MODEL_IDS: Readonly<Record<string, string>> = {
 	anthropic: "claude-sonnet-5-5",
 	deepseek: "deepseek-flash",
+	"opencode-go": "deepseek-v4.1-flash",
 };
 
 const PROVIDER_FACTORIES: Readonly<Record<string, () => Provider>> = {
 	anthropic: anthropicProvider,
 	deepseek: deepseekProvider,
+	"opencode-go": opencodeGoProvider,
 };
 
 export const DEFAULT_SYSTEM_PROMPT = `You are an academic research assistant.
@@ -36,6 +40,8 @@ export interface ResearchAgentOptions {
 	readonly providerId?: string;
 	readonly modelId?: string;
 	readonly systemPrompt?: string;
+	/** Stable per conversation; OpenCode Go uses it as x-opencode-session. */
+	readonly sessionId?: string;
 }
 
 export function createResearchAgent(options: ResearchAgentOptions): Agent {
@@ -62,6 +68,7 @@ export function createResearchAgent(options: ResearchAgentOptions): Agent {
 			model,
 			tools: [createPaperSearchTool(options.searcher)],
 		},
+		sessionId: options.sessionId ?? randomUUID(),
 		streamFn: models.streamSimple.bind(models),
 	});
 }

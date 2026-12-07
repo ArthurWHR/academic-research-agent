@@ -268,6 +268,57 @@ FROM (
 WHERE position = 1;
 `,
 	},
+	{
+		version: 4,
+		name: "conversations",
+		sql: `
+CREATE TABLE conversations (
+	id TEXT PRIMARY KEY,
+	title TEXT NOT NULL,
+	scope_kind TEXT NOT NULL CHECK (scope_kind IN ('library', 'collection')),
+	scope_id TEXT,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE messages (
+	id TEXT PRIMARY KEY,
+	conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+	role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+	content TEXT NOT NULL,
+	status TEXT NOT NULL CHECK (
+		status IN ('running', 'complete', 'insufficient_evidence', 'failed', 'canceled', 'interrupted')
+	),
+	model TEXT,
+	usage_json TEXT,
+	error_json TEXT,
+	latency_ms INTEGER,
+	created_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX messages_conversation
+	ON messages(conversation_id, created_at, id);
+
+-- Citations are snapshots taken at answer time. Deliberately no foreign key to chunks:
+-- reparsing may delete old chunks, but historical answers must keep their page, section and quote.
+CREATE TABLE message_citations (
+	message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+	ordinal INTEGER NOT NULL,
+	chunk_id TEXT NOT NULL,
+	paper_id TEXT NOT NULL,
+	document_id TEXT NOT NULL,
+	paper_key TEXT NOT NULL,
+	title TEXT NOT NULL,
+	file_id TEXT,
+	page_start INTEGER NOT NULL,
+	page_end INTEGER NOT NULL,
+	section_path TEXT,
+	quote TEXT NOT NULL,
+	score REAL NOT NULL,
+	PRIMARY KEY (message_id, ordinal)
+) STRICT;
+`,
+	},
 ];
 
 export function migrate(database: DatabaseSync): number {

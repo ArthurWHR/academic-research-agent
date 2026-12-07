@@ -21,14 +21,15 @@
 | 用途 | 模型 | 提供方 | Endpoint | 需要 Key | 当前状态 |
 | --- | --- | --- | --- | --- | --- |
 | Embedding / 向量化 | `bge-m3`（1024 维） | 本地 Ollama | `http://127.0.0.1:11434/v1` | 否 | 已启用，27/27 个 Chunk 已索引 |
-| Agent / 问答 LLM | `deepseek-flash` | DeepSeek 云端 | 由 Pi 提供方配置 | 是 | **Key 为空，暂不可用** |
+| Agent / 问答 LLM | `deepseek-v4.1-flash` | OpenCode Go | `https://opencode.ai/inference/go/openai/v1` | 是（`OPENCODE_API_KEY`） | 已配置并验证 |
 | 可选本地视觉/通用模型 | `qwen3-vl:2b` | 本地 Ollama | `http://127.0.0.1:11434` | 否 | 已下载，但当前 app 未使用 |
 
 说明：
 
-- `deepseek-flash` 是模型 **id**，显示名是 "DeepSeek V4.1 Flash"；`RESEARCH_MODEL` 必须写 id。
-- Phase 5（带引用的研究问答）尚未实现，所以 DeepSeek 的空 key 目前只影响 `npm run agent`。
-- `bge-m3` 通过 Ollama 的 OpenAI 兼容接口调用，不需要 API key。
+- `deepseek-v4.1-flash` 是 OpenCode Go 的模型 id；显示名是 "DeepSeek V4.1 Flash 1017"。
+- 通过 Pi 的 `opencode-go` provider 调用，base URL 和 `x-opencode-session` header 由适配器自动处理。
+- OpenCode Go 的 key 与 DeepSeek 官方 API 不通用；不要把它填到 `DEEPSEEK_API_KEY`。
+- Phase 5（带引用的研究问答）已实现；Research Chat 使用同一个 `opencode-go/deepseek-v4.1-flash`。真实问答已验证可返回引用。
 
 ## 3. 当前 `.env.local`
 
@@ -36,10 +37,9 @@
 
 ```env
 # Agent / LLM
-RESEARCH_PROVIDER=deepseek
-RESEARCH_MODEL=deepseek-flash
-DEEPSEEK_API_KEY=
-# 需要时填入；目前为空，npm run agent 不可用
+RESEARCH_PROVIDER=opencode-go
+RESEARCH_MODEL=deepseek-v4.1-flash
+OPENCODE_API_KEY=<已配置，值只在 .env.local>
 
 # 论文搜索
 SEMANTIC_SCHOLAR_API_KEY=<已配置，值只在 .env.local>
@@ -65,6 +65,26 @@ RESEARCH_EMBEDDING_DIMENSIONS=1024
 | `RESEARCH_PARSE_MAX_PAGES` | `500` |
 | `RESEARCH_DOWNLOAD_MAX_BYTES` | `104857600`（100 MB，也限制上传） |
 | `RESEARCH_UI_PORT` | `4317` |
+
+Research Chat 参数（未显式覆盖时）：
+
+| 参数 | 当前值 |
+| --- | --- |
+| `RESEARCH_ANSWER_PROVIDER` | `opencode-go`（跟随 `RESEARCH_PROVIDER`） |
+| `RESEARCH_ANSWER_MODEL` | `deepseek-v4.1-flash`（跟随 `RESEARCH_MODEL`） |
+| `RESEARCH_ANSWER_TOP_K` | `10` |
+| `RESEARCH_ANSWER_MAX_CONTEXT_CHARS` | `12000` |
+| `RESEARCH_ANSWER_MAX_TOKENS` | `1200` |
+| `RESEARCH_ANSWER_TIMEOUT_MS` | `60000` |
+| `RESEARCH_ANSWER_TEMPERATURE` | `0.2` |
+
+Research Chat 行为：
+
+- 范围可选 My Library 或任一 Collection；
+- SSE 流式输出；
+- 每个 `[n]` 必须对应本次检索到的 Chunk，否则整条回答降级为“证据不足”；
+- 引用保存为快照（页码、章节、quote、fileId），重新解析不会抹掉历史答案；
+- 会话与消息持久化在 `conversations / messages / message_citations`。
 
 代理不写死在配置里：Windows 下 app 会自动读取 Internet Settings 的系统代理，并把 loopback 加入 `NO_PROXY`；当前会话检测到的系统代理端口是 `7899`（可能随代理软件变化）。
 
@@ -140,8 +160,11 @@ ollama pull bge-m3
 
 # 2. 创建本地配置
 cp .env.example .env.local
-# 编辑 .env.local，填入 DeepSeek / OpenAlex / Semantic Scholar 的 key
-# 加入：
+# 编辑 .env.local，填入 OpenAlex / Semantic Scholar 的 key
+# 并加入：
+# RESEARCH_PROVIDER=opencode-go
+# RESEARCH_MODEL=deepseek-v4.1-flash
+# OPENCODE_API_KEY=<你的 OpenCode Go key>
 # RESEARCH_EMBEDDING_BASE_URL=http://127.0.0.1:11434/v1
 # RESEARCH_EMBEDDING_MODEL=bge-m3
 # RESEARCH_EMBEDDING_DIMENSIONS=1024

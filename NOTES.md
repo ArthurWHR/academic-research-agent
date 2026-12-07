@@ -1,7 +1,7 @@
 # 项目笔记
 
 本文件是给后续会话和开发者看的交接笔记，补充 README 没有展开的部分。
-项目当前实现 phase 1（论文搜索）、phase 2（PDF 下载 + 本地 Web UI）、phase 3（SQLite、Library、持久化搜索快照、PDF 解析、Chunk 入库、通用任务表与 worker 解析）、phase 4（知识库、Embedding、索引任务、FTS5 + 向量混合检索）以及本地优先工作台（多文件 PDF 上传、自动索引、内置 My Library、左侧导航 + 右侧工作区）。带引用的问答（Phase 5）尚未实现。
+项目当前实现 phase 1（论文搜索）、phase 2（PDF 下载 + 本地 Web UI）、phase 3（SQLite、Library、持久化搜索快照、PDF 解析、Chunk 入库、通用任务表与 worker 解析）、phase 4（知识库、Embedding、索引任务、FTS5 + 向量混合检索）、本地优先工作台（多文件 PDF 上传、自动索引、内置 My Library、左侧导航 + 右侧工作区）以及 phase 5（带引用的 Research Chat、SSE 流式、会话持久化）。
 
 当前开发机器的模型、服务和参数快照见 [docs/current-setup.md](docs/current-setup.md)。真实 key 只在 `.env.local`，不提交。
 
@@ -34,7 +34,8 @@ src/tasks/               进程内任务运行器：并发、取消、重启恢�
 src/embedding/           Embedding 端口、endpoint/model_key 规范化、OpenAI-compatible 适配器
 src/knowledge/           知识库用例：成员、状态、增删、Reindex
 src/rag/                 索引服务、混合检索、FTS 查询构建、RRF
-src/domain/              纯数据与纯函数（Paper、Query、identifiers、pdf、download、download-path、document、chunk、task、search-snapshot、knowledge-base、retrieval）
+src/answer/              ChatModel 端口、Pi/OpenCode Go 适配器、AnswerService、引用校验、prompt
+src/domain/              纯数据与纯函数（Paper、Query、identifiers、pdf、download、download-path、document、chunk、task、search-snapshot、knowledge-base、retrieval、answer）
 src/transport/http.ts    基础设施：fetch 注入、超时、重试、响应体上限（仅搜索 JSON）
 src/config.ts            环境变量解析
 src/index.ts             公开 API
@@ -104,16 +105,19 @@ npm run ui
 
 ## Agent 的 provider 配置
 
-`src/agent.ts` 支持两个 provider，通过 `RESEARCH_PROVIDER` 选择：
+`src/agent.ts` 支持三个 provider，通过 `RESEARCH_PROVIDER` 选择：
 
 | PROVIDER | 默认 MODEL | 需要环境变量 |
 | --- | --- | --- |
 | `anthropic` | `claude-sonnet-5-5` | `ANTHROPIC_API_KEY` |
 | `deepseek` | `deepseek-flash` | `DEEPSEEK_API_KEY` |
+| `opencode-go` | `deepseek-v4.1-flash` | `OPENCODE_API_KEY` |
+
+`opencode-go` 使用 Pi 内置的 `opencodeGoProvider`，自动设置 `https://opencode.ai/inference/go/openai/v1` 和必需的 `x-opencode-session` header；`createResearchAgent` 会为每次运行生成稳定的 `sessionId`。
 
 配置文件放在项目根目录 `.env.local`（已加入 `.gitignore`），模板见 `.env.example`。
 
-注意：`deepseek-flash` 是**模型 id**，它的显示名才是 "DeepSeek V4.1 Flash"。`RESEARCH_MODEL` 必须写 id。
+注意：`deepseek-flash` 和 `deepseek-v4.1-flash` 都是**模型 id**，显示名分别是 "DeepSeek V4.1 Flash" 与 "DeepSeek V4.1 Flash 1017"。`RESEARCH_MODEL` 必须写 id；OpenCode Go 的 key 不能填到 `DEEPSEEK_API_KEY`。
 
 `PROVIDER_FACTORIES` 是扩展点；新增 provider 只需 import 它的 factory 并加一条映射。
 
@@ -152,8 +156,8 @@ npm run build
 
 ## 下一阶段
 
-- Phase 5：AnswerService、引用校验、证据充分性、聊天页面。
-- 可选后续：agent 侧工具 + `beforeToolCall` 审批、断点续传、多实例目录锁、PDF 首页缩略图、向量扫描指标达到阈值后引入 ANN。
+- 可选：把 `AnswerService` 暴露成 agent 工具；多轮追问的查询改写；证据阈值调优。
+- 可选后续：`beforeToolCall` 审批、断点续传、多实例目录锁、PDF 首页缩略图、向量扫描指标达到阈值后引入 ANN。
 - 这些都不需要修改搜索或下载契约。
 
 ## 上传与工作台约定（本地优先）
@@ -165,6 +169,17 @@ npm run build
 - 从 Library 软删除会通过 `onRemoved` 同步删除 My Library 的成员行；文件、Chunk、向量与其它 Collections 的成员关系都保留。启动时会把已有 Library 论文一次性补进 My Library（`addToDefaultMany`）。
 - 因此不需要“先建知识库再上传”：上传或下载完成即进入 My Library 索引；是否生成向量仍取决于 `RESEARCH_EMBEDDING_*`。
 - `GET /api/library` 现在会附带 `index.state / chunkCount / embeddedChunkCount`，前端据此显示“已索引 / 部分索引 / 索引中 / 未解析 PDF / 仅关键词”，并在 pending/partial 时轮询。
+
+## Research Chat 约定（Phase 5）
+
+- `AnswerService` 只依赖 `HybridRetriever`、`KnowledgeBaseService`、`ConversationRepository` 和 `ChatModel` 端口；测试用 fake model，不联网。
+- 检索范围：`library` 解析为内置 My Library；`collection` 使用指定知识库 id。已有会话的范围不可变，切换范围需要新会话。
+- LLM 走 Pi 的 `opencode-go` provider；`sessionId` 使用 conversation id，Pi 自动加 `x-opencode-session`。
+- 模型输出是纯文本，引用标记为 `[n]`；证据不足时只输出 `INSUFFICIENT_EVIDENCE`。这样可以直接流式转发 `text_delta`。
+- 引用校验只接受本次检索到的 source 编号；越界或没有引用 -> `insufficient_evidence`，不保存 citations。引用是快照，不对 `chunks` 建外键，重新解析不会破坏历史答案。
+- 消息状态：`running / complete / insufficient_evidence / failed / canceled / interrupted`；启动时把遗留的 `running` 标记为 `interrupted`。
+- 会话/消息/引用表为迁移 v4：`conversations / messages / message_citations`。
+- SSE 事件：`start / delta / done / error`；客户端断开触发 abort，保存 `canceled`。服务端同时保留非流式 `POST /api/chat`。
 
 ## 知识库与检索约定（Phase 4）
 

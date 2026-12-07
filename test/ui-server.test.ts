@@ -3,6 +3,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { AnswerService } from "../src/answer/answer-service.ts";
+import type {
+	ChatMessage,
+	ChatModel,
+	ChatStreamEvent,
+	ChatStreamOptions,
+} from "../src/answer/model.ts";
 import type { Paper } from "../src/domain/paper.ts";
 import type { DownloadEvent } from "../src/domain/download.ts";
 import { DownloadService } from "../src/download/service.ts";
@@ -16,6 +23,7 @@ import { openStore, type ResearchStore } from "../src/store/store.ts";
 import { startUiServer, type UiServerHandle } from "../src/ui/server.ts";
 import type { AppConfig } from "../src/config.ts";
 import { makePaper } from "./fake-provider.ts";
+import { addPaper } from "./rag-fixtures.ts";
 
 const PDF = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
 const TOKEN = "test-startup-token";
@@ -35,12 +43,29 @@ class FakeFetcher implements PdfFetcher {
 	}
 }
 
+class FakeChatModel implements ChatModel {
+	readonly provider = "fake";
+	readonly model = "fake-answer";
+	readonly calls: Array<{
+		messages: readonly ChatMessage[];
+		options?: ChatStreamOptions;
+	}> = [];
+
+	async *stream(
+		messages: readonly ChatMessage[],
+		options?: ChatStreamOptions,
+	): AsyncIterable<ChatStreamEvent> {
+		this.calls.push({ messages, options });
+		yield { type: "delta", text: "The paper uses diffusion [1]." };
+		yield { type: "done", usage: { inputTokens: 8, outputTokens: 4 } };
+	}
+}
+
 const searcher: PaperSearcher = {
 	async search(query): Promise<SearchOutcome> {
 		// Simulates a provider that ignores the abort signal; the server deadline must still answer.
 		if (query.text === "hang") await new Promise<never>(() => {});
-		const paper: Paper = makePaper({
-			key: "doi:10.1000/ui",
+		const paper: Paper = makePaper({			key: "doi:10.1000/ui",
 			title: "A Paper With A PDF",
 			authors: [{ name: "Ada Lovelace" }],
 			year: 2024,
@@ -97,6 +122,7 @@ describe("UI server", () => {
 	let root: string;
 	let handle: UiServerHandle;
 	let store: ResearchStore;
+	let knowledgeBase: KnowledgeBaseService;
 	let origin: string;
 	let cookie: string | undefined;
 	const parsedFileIds: string[] = [];
@@ -114,7 +140,6 @@ describe("UI server", () => {
 			maxBytes: 1024 * 1024,
 			timeoutMs: 5000,
 		});
-		let knowledgeBase: KnowledgeBaseService;
 		const library = new LibraryService({
 			papers: store.papers,
 			files: store.files,
@@ -134,6 +159,12 @@ describe("UI server", () => {
 			documents: store.documents,
 			papers: store.papers,
 		});
+		const answers = new AnswerService({
+			retrieval: retriever,
+			knowledgeBases: knowledgeBase,
+			conversations: store.conversations,
+			model: new FakeChatModel(),
+		});
 		handle = await startUiServer({
 			searcher,
 			searches: store.searches,
@@ -142,6 +173,7 @@ describe("UI server", () => {
 			enqueueParse: (fileId) => parsedFileIds.push(fileId),
 			knowledgeBases: knowledgeBase,
 			retriever,
+			answers,
 			tasks: store.tasks,
 			manifest,
 			config: config(root),
@@ -234,6 +266,80 @@ describe("UI server", () => {
 			subdir: "../escape",
 		});
 		expect(traversal.status).toBe(400);
+	});
+
+	it("answers from the library with citations and streams the same pipeline", async () => {
+		await authenticate();
+		const paper = addPaper(store, "doi:10.1/chat", [
+			{
+				text: "The diffusion model generates IPv6 target addresses.",
+				sectionPath: "2 Method",
+				pageStart: 3,
+				pageEnd: 3,
+			},
+		]);
+		knowledgeBase.addToDefault(paper.paperKey);
+
+		const response = await post("/api/chat", {
+			scope: { kind: "library" },
+			question: "How does diffusion generate IPv6 addresses?",
+		});
+		expect(response.status).toBe(200);
+		const result = (await response.json()) as {
+			conversationId: string;
+			messageId: string;
+			status: string;
+			answer: string;
+			citations: Array<{
+				ordinal: number;
+				chunkId: string;
+				pageStart: number;
+				sectionPath?: string;
+			}>;
+		};
+		expect(result.status).toBe("answered");
+		expect(result.answer).toContain("[1]");
+		expect(result.citations[0]).toMatchObject({
+			ordinal: 1,
+			pageStart: 3,
+			sectionPath: "2 Method",
+		});
+
+		const listResponse = await fetch(`${origin}/api/conversations`, {
+			headers: { cookie: cookie ?? "" },
+		});
+		const list = (await listResponse.json()) as {
+			conversations: Array<{ id: string; title: string }>;
+		};
+		expect(list.conversations[0]?.id).toBe(result.conversationId);
+
+		const detailResponse = await fetch(
+			`${origin}/api/conversations/${result.conversationId}`,
+			{ headers: { cookie: cookie ?? "" } },
+		);
+		const detail = (await detailResponse.json()) as {
+			messages: Array<{ role: string; citations: unknown[] }>;
+		};
+		expect(detail.messages).toHaveLength(2);
+		expect(detail.messages[1]?.citations).toHaveLength(1);
+
+		const streamResponse = await fetch(`${origin}/api/chat/stream`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				origin,
+				cookie: cookie ?? "",
+			},
+			body: JSON.stringify({
+				scope: { kind: "library" },
+				question: "What model generates the addresses?",
+			}),
+		});
+		expect(streamResponse.status).toBe(200);
+		const streamText = await streamResponse.text();
+		expect(streamText).toContain("event: start");
+		expect(streamText).toContain("event: delta");
+		expect(streamText).toContain("event: done");
 	});
 
 	it("accepts a local PDF upload, registers it in My Library, and serves it", async () => {

@@ -257,6 +257,24 @@ export type {
 	RetrievalResult,
 	VectorScanMetrics,
 } from "./domain/retrieval.ts";
+export type {
+	AnswerCitation,
+	AnswerErrorInfo,
+	AnswerRequest,
+	AnswerResult,
+	AnswerScope,
+	AnswerSource,
+	AnswerStatus,
+	AnswerStreamEvent,
+	AnswerUsage,
+	Conversation,
+	ConversationDetail,
+	ConversationSummary,
+	MessageRole,
+	MessageStatus,
+	StoredMessage,
+} from "./domain/answer.ts";
+export { ConversationRepository } from "./store/conversation-repository.ts";
 export { KnowledgeBaseRepository } from "./store/knowledge-base-repository.ts";
 export { EmbeddingRepository } from "./store/embedding-repository.ts";
 export { RetrievalRepository } from "./store/retrieval-repository.ts";
@@ -291,3 +309,26 @@ export {
 export { HybridRetriever, type HybridRetrieverOptions } from "./rag/hybrid-retriever.ts";
 export { buildFtsMatch } from "./rag/fts-query.ts";
 export { reciprocalRankFusion } from "./rag/rrf.ts";
+export {
+	AnswerError,
+	AnswerService,
+	type AnswerErrorCode,
+	type AnswerServiceOptions,
+} from "./answer/answer-service.ts";
+export {
+	ChatModelError,
+	type ChatMessage,
+	type ChatModel,
+	type ChatModelErrorCode,
+	type ChatStreamEvent,
+	type ChatStreamOptions,
+	type ChatUsage,
+} from "./answer/model.ts";
+export { PiChatModel, type PiChatModelOptions } from "./answer/pi-chat-model.ts";
+export {
+	INSUFFICIENT_EVIDENCE,
+	extractCitationOrdinals,
+	isInsufficientEvidence,
+	validateAnswer,
+	type CitationValidation,
+} from "./answer/citations.ts";

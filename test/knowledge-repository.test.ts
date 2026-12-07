@@ -80,14 +80,18 @@ function embedAll(
 }
 
 describe("knowledge base storage", () => {
-	it("migrates to version 3 with knowledge-base tables and the active document view", () => {
+	it("migrates to version 4 with knowledge-base and conversation tables", () => {
 		const store = setup();
 		const version = store.database.prepare("SELECT MAX(version) AS version FROM schema_migrations").get();
-		expect(Number(version?.version)).toBe(3);
+		expect(Number(version?.version)).toBe(4);
 		const view = store.database
 			.prepare("SELECT name FROM sqlite_master WHERE type = 'view' AND name = 'active_documents'")
 			.get();
 		expect(view?.name).toBe("active_documents");
+		const conversations = store.database
+			.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'conversations'")
+			.get();
+		expect(conversations?.name).toBe("conversations");
 		store.database.close();
 	});
 

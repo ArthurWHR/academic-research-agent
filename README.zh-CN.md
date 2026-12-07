@@ -21,16 +21,17 @@
 - SQLite（`./data/research.db`）：论文、文件、Library、搜索快照、文档、Chunk、任务与知识库。
 - `unpdf` 解析：保留页码、启发式章节识别、按章节切片、FTS5 全文索引。
 - 知识库（Collections）多对多成员关系、OpenAI 兼容 Embedding、按论文索引任务、BM25 + 向量 RRF 混合检索；没有 Embedding 配置时退化为纯关键词。
+- 带引用的研究问答：基于检索的答案、校验过的 Chunk 引用、SSE 流式输出、持久化会话，以及可点击跳转的 PDF 页码。
 - URL 安全检查（私网地址、重定向、DNS 固定）、有界流式下载、PDF 魔数校验、原子落盘、JSONL manifest。
 - 离线测试：fake provider、录制的 fixture、注入的 HTTP、本地假 HTTP 服务，不联网。
 
 未实现：
 
-- 带引用的答案生成（Phase 5）。
+- 面向 agent 的 RAG 工具（Research Chat 目前只在 UI 中）。
 - 扫描版 PDF 的 OCR；这类文件会报告为 `no_text`。
 - ANN 向量索引；当前在 SQLite 中暴力扫描并记录指标。
 - 缓存或断点续传下载。
-- 远程访问、多用户账号，或模型可调用的知识库工具。
+- 远程访问或多用户账号。
 
 ## 架构
 
@@ -105,6 +106,13 @@ src/rag/             检索与索引
   fts-query.ts         安全的 FTS5 MATCH 构建
   rrf.ts               倒数排名融合
 
+src/answer/          带引用的问答
+  model.ts             ChatModel 流式端口与类型化错误
+  pi-chat-model.ts     OpenCode Go 适配器（Pi provider、session header）
+  answer-service.ts    检索、prompt、流式、校验、持久化
+  citations.ts         [n] 提取与快照校验
+  prompt.ts            来源围栏的 RAG prompt
+
 src/domain/          纯数据
   paper.ts             Paper、Author、Identifiers、PdfCandidate
   query.ts             SearchQuery、SearchPage、限制
@@ -118,6 +126,7 @@ src/domain/          纯数据
   search-snapshot.ts   持久化搜索结果与 candidate id
   knowledge-base.ts    知识库与索引状态
   retrieval.ts         检索命中与扫描指标
+  answer.ts            会话、带引用答案与流式事件
 
 src/transport/       基础设施
   http.ts              fetch 注入、超时、响应体上限、重试（仅搜索 JSON）
@@ -174,10 +183,18 @@ npm ci
 | `RESEARCH_DEFAULT_LIMIT` | `10` | 每次搜索的默认结果数 |
 | `HTTPS_PROXY` / `HTTP_PROXY` | 未设置 | 搜索 API 与 PDF 下载的出站代理；支持 `NO_PROXY` |
 | `RESEARCH_USE_SYSTEM_PROXY` | Windows 上 `1` | 未设置代理变量时跟随 Windows Internet Settings |
-| `RESEARCH_PROVIDER` | `anthropic` | `npm run agent` 使用的 provider：`anthropic` 或 `deepseek` |
-| `RESEARCH_MODEL` | 按 provider | `npm run agent` 使用的模型；Anthropic 默认 `claude-sonnet-5-5`，DeepSeek 默认 `deepseek-flash` |
+| `RESEARCH_PROVIDER` | `anthropic` | `npm run agent` 使用的 provider：`anthropic`、`deepseek` 或 `opencode-go` |
+| `RESEARCH_MODEL` | 按 provider | `npm run agent` 使用的模型；默认 `claude-sonnet-5-5`、`deepseek-flash` 或 `deepseek-v4.1-flash` |
 | `ANTHROPIC_API_KEY` | 未设置 | 仅当 `RESEARCH_PROVIDER=anthropic` 时需要 |
-| `DEEPSEEK_API_KEY` | 未设置 | 仅当 `RESEARCH_PROVIDER=deepseek` 时需要 |
+| `DEEPSEEK_API_KEY` | 未设置 | 仅当 `RESEARCH_PROVIDER=deepseek`（DeepSeek 官方 API）时需要 |
+| `OPENCODE_API_KEY` | 未设置 | `RESEARCH_PROVIDER=opencode-go`（OpenCode Go 订阅）时需要 |
+| `RESEARCH_ANSWER_PROVIDER` | 跟随 agent provider | 覆盖 Research Chat 使用的 provider |
+| `RESEARCH_ANSWER_MODEL` | 跟随 agent model | 覆盖 Research Chat 使用的模型 |
+| `RESEARCH_ANSWER_TOP_K` | `10` | 每次回答检索的 Chunk 数（1-20） |
+| `RESEARCH_ANSWER_MAX_CONTEXT_CHARS` | `12000` | 来源上下文预算 |
+| `RESEARCH_ANSWER_MAX_TOKENS` | `1200` | 答案 token 预算 |
+| `RESEARCH_ANSWER_TIMEOUT_MS` | `60000` | 单次回答超时 |
+| `RESEARCH_ANSWER_TEMPERATURE` | `0.2` | 采样温度 |
 | `RESEARCH_DOWNLOAD_ROOT` | `./downloads` | 下载与上传根目录，相对于运行 `npm run ui` 的目录；UI 只接受子目录 |
 | `RESEARCH_DOWNLOAD_CONCURRENCY` | `2` | 总并发下载数（1-8） |
 | `RESEARCH_DOWNLOAD_MAX_BYTES` | `104857600` | 单文件上限（100 MB）；同时限制本地上传 |
@@ -251,6 +268,14 @@ npm run agent -- "Find recent papers about retrieval evaluation and summarize th
 RESEARCH_PROVIDER=anthropic npm run agent -- "Find recent papers about retrieval evaluation."
 ```
 
+OpenCode Go 使用独立的 provider id 和 key；base URL 与必需的 `x-opencode-session` header 由 Pi 适配器自动处理：
+
+```env
+RESEARCH_PROVIDER=opencode-go
+RESEARCH_MODEL=deepseek-v4.1-flash
+OPENCODE_API_KEY=oc_sk_...
+```
+
 本阶段 agent 只能调用 `paper_search`。它不能下载或解析 PDF。
 
 启动本地 Web UI：
@@ -268,6 +293,8 @@ npm run ui -- --no-open
 **Search Papers 是辅助路径。** 搜索、勾选 PDF 候选、选择可选的子目录、审阅服务端生成的计划并确认。确认之前不会开始任何下载。下载完成的论文也会进入 My Library 并自动解析/索引。
 
 **Collections** 是额外的知识库。创建合集、从 My Library 添加论文，并观察每行在 `待索引 / 部分索引 / 已索引 / 未解析 PDF` 之间变化；`Reindex` 会用当前模型强制重算。合集只是子集：同一篇论文可以属于多个合集，向量共享。内置 My Library 索引不可删除。索引失败会在 Collections 页面通过 `GET /api/tasks?kind=index` 显示。
+
+**Research Chat** 只基于 My Library 或选定的合集回答。它检索 top Chunks、流式生成答案，并在保存前校验答案中的每个 `[n]` 都对应本次检索到的来源。每条引用包含论文、页码范围、章节路径、原文 quote 和 `fileId`；点击可打开对应 PDF 页码。会话持久化在 SQLite 中。如果文库没有足够依据，助手会明确拒答，而不是使用外部知识。
 
 ## 下载语义
 
@@ -303,9 +330,9 @@ service、tool 和 agent 都不需要改动。
 
 ## 后续切片
 
-Phase 5 会在检索命中之上加入带引用的答案生成：证据充分性检查、逐条声明引用，以及 Research Chat 页面。`HybridRetriever` 已经返回 chunk id、原文、页码范围、章节路径和 file id，因此引用渲染不需要额外存储。工作台已经为它保留了 **Research Chat** 页面。
+Phase 5 已实现：`AnswerService`、引用校验、SSE 流式输出和 Research Chat 页面。`HybridRetriever` 返回 chunk id、原文、页码范围、章节路径和 file id，因此引用渲染不需要额外存储。
 
-可选的后续工作：扫描版 PDF 的 OCR、可配置的切片大小、断点续传上传，以及在扫描指标证明必要时引入 ANN / `sqlite-vec` 适配器。
+后续切片：把同一套检索/问答能力暴露成 agent 工具；为多轮追问加入可选的查询改写；评估证据阈值；扫描版 PDF 的 OCR；以及在扫描指标证明必要时引入 ANN / `sqlite-vec` 适配器。
 
 ## 测试
 
@@ -315,6 +342,6 @@ npm run typecheck
 npm run build
 ```
 
-测试使用 `FakeProvider`、fake `HttpClient`、录制的 OpenAlex 与 Semantic Scholar fixture、注入的 `fetch`、fake `PdfFetcher`、覆盖下载与上传行为的本地 HTTP 服务，以及 `pdf-lib` 生成的 PDF。没有测试会发起真实网络请求。实时冒烟测试有意不纳入默认套件。
+测试使用 `FakeProvider`、fake `HttpClient`、录制的 OpenAlex 与 Semantic Scholar fixture、注入的 `fetch`、fake `PdfFetcher`、覆盖下载与上传行为的本地 HTTP 服务、`pdf-lib` 生成的 PDF、fake embedding provider，以及用于引用式问答的脚本化 `ChatModel`。没有测试会发起真实网络请求。实时冒烟测试有意不纳入默认套件。
 
 `vitest.config.ts` 选择 `vmForks` 池，因为 Node 26.14 与 Vitest 4.1.12 组合下 threads/forks 池无法初始化（"failed to find the current suite"）。测试本身与池无关。

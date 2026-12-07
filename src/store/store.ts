@@ -7,6 +7,7 @@ import { EmbeddingRepository } from "./embedding-repository.ts";
 import { FileRepository } from "./file-repository.ts";
 import { KnowledgeBaseRepository } from "./knowledge-base-repository.ts";
 import { LibraryRepository } from "./library-repository.ts";
+import { ConversationRepository } from "./conversation-repository.ts";
 import { migrate } from "./migrations.ts";
 import { PaperRepository } from "./paper-repository.ts";
 import { RetrievalRepository } from "./retrieval-repository.ts";
@@ -23,6 +24,7 @@ export interface Repositories {
 	readonly knowledgeBases: KnowledgeBaseRepository;
 	readonly embeddings: EmbeddingRepository;
 	readonly retrieval: RetrievalRepository;
+	readonly conversations: ConversationRepository;
 }
 
 export interface ResearchStore extends Repositories {
@@ -41,6 +43,7 @@ export function createRepositories(database: DatabaseSync): Repositories {
 		knowledgeBases: new KnowledgeBaseRepository(database),
 		embeddings: new EmbeddingRepository(database),
 		retrieval: new RetrievalRepository(database),
+		conversations: new ConversationRepository(database),
 	};
 }
 

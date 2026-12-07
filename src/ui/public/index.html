@@ -424,13 +424,51 @@
 				</section>
 
 				<section class="page-panel hidden" data-page-panel="chat">
-					<section class="panel-card chat-placeholder">
-						<h2 data-i18n="chat.title">Research Chat</h2>
-						<p class="muted" data-i18n="chat.body">
-							Cited answers over My Library arrive in the next phase. Retrieval is already
-							available from the Library page.
-						</p>
-					</section>
+					<div class="chat-layout">
+						<aside class="panel-card chat-sidebar">
+							<div class="section-head">
+								<h2 data-i18n="chat.conversations">Conversations</h2>
+								<button id="chat-new" type="button" class="secondary" data-i18n="chat.new">
+									New
+								</button>
+							</div>
+							<div id="chat-conversations" class="chat-conversations"></div>
+						</aside>
+
+						<section class="panel-card chat-main">
+							<div class="chat-toolbar">
+								<div class="field">
+									<label for="chat-scope" data-i18n="chat.scope">Scope</label>
+									<select id="chat-scope"></select>
+								</div>
+								<span id="chat-model" class="badge"></span>
+								<span id="chat-status" class="muted" role="status"></span>
+							</div>
+							<div id="chat-disabled" class="errors hidden" data-i18n="chat.disabled">
+								Answer generation is not configured.
+							</div>
+							<div id="chat-messages" class="chat-messages"></div>
+							<form id="chat-form" class="chat-composer">
+								<textarea
+									id="chat-question"
+									rows="3"
+									maxlength="2000"
+									required
+									placeholder="Ask about your library…"
+									data-i18n-placeholder="chat.placeholder"
+								></textarea>
+								<div class="chat-actions">
+									<span class="muted" data-i18n="chat.hint">
+										Answers cite the exact passages they use.
+									</span>
+									<button id="chat-stop" type="button" class="secondary hidden" data-i18n="chat.stop">
+										Stop
+									</button>
+									<button id="chat-send" type="submit" data-i18n="chat.send">Send</button>
+								</div>
+							</form>
+						</section>
+					</div>
 				</section>
 			</main>
 		</div>

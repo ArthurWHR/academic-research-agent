@@ -215,7 +215,32 @@ const I18N = {
 
 		"chat.title": "Research Chat",
 		"chat.body":
-			"Cited answers over My Library arrive in the next phase. Retrieval is already available from the Library page.",
+			"Cited answers over My Library. Every factual claim links back to a passage in your papers.",
+		"chat.conversations": "Conversations",
+		"chat.new": "New",
+		"chat.scope": "Scope",
+		"chat.scopeLibrary": "My Library",
+		"chat.model": "Model: {model}",
+		"chat.disabled": "Answer generation is not configured. Set an OpenCode Go key and restart the UI.",
+		"chat.placeholder": "Ask about your library…",
+		"chat.hint": "Answers cite the exact passages they use.",
+		"chat.send": "Send",
+		"chat.stop": "Stop",
+		"chat.stopping": "Stopping…",
+		"chat.thinking": "Retrieving sources…",
+		"chat.streaming": "Writing…",
+		"chat.empty": "Ask a question about the papers in your library.",
+		"chat.noConversations": "No conversations yet.",
+		"chat.insufficient": "Not enough evidence in the library.",
+		"chat.citation": "Source {n}",
+		"chat.sources": "Sources",
+		"chat.page": "p. {start}-{end}",
+		"chat.openPdf": "Open PDF",
+		"chat.error": "Answer failed: {message}",
+		"chat.canceled": "Generation stopped.",
+		"chat.untitled": "Untitled conversation",
+		"chat.you": "You",
+		"chat.assistant": "Assistant",
 
 		"footer.note":
 			"Local tool. Only the open-access candidates you select are downloaded, and files stay on this machine.",
@@ -426,7 +451,32 @@ const I18N = {
 		"library.index.text_only": "仅关键词",
 
 		"chat.title": "研究问答",
-		"chat.body": "基于文库的引用式问答将在下一阶段实现。现在可以先在“我的文库”页面使用检索。",
+		"chat.body": "基于“我的文库”的引用式问答，每条事实都会链接到论文中的原文段落。",
+		"chat.conversations": "会话",
+		"chat.new": "新对话",
+		"chat.scope": "范围",
+		"chat.scopeLibrary": "我的文库",
+		"chat.model": "模型：{model}",
+		"chat.disabled": "未配置答案生成。请设置 OpenCode Go key 后重启 UI。",
+		"chat.placeholder": "向你的文库提问…",
+		"chat.hint": "答案会引用实际使用的原文段落。",
+		"chat.send": "发送",
+		"chat.stop": "停止",
+		"chat.stopping": "正在停止…",
+		"chat.thinking": "正在检索来源…",
+		"chat.streaming": "正在生成…",
+		"chat.empty": "向文库中的论文提问。",
+		"chat.noConversations": "还没有会话。",
+		"chat.insufficient": "文库中没有足够的依据。",
+		"chat.citation": "来源 {n}",
+		"chat.sources": "来源",
+		"chat.page": "第 {start}-{end} 页",
+		"chat.openPdf": "打开 PDF",
+		"chat.error": "回答失败：{message}",
+		"chat.canceled": "已停止生成。",
+		"chat.untitled": "未命名会话",
+		"chat.you": "你",
+		"chat.assistant": "助手",
 
 		"footer.note": "本地工具。仅下载你选择的开放获取候选，文件只保存在本机。",
 		"request.failed": "请求失败（HTTP {status}）",
@@ -454,6 +504,15 @@ const state = {
 	progressSummary: undefined,
 	kbEnabled: false,
 	embeddingEnabled: false,
+	answersEnabled: false,
+	answerModel: undefined,
+	chatConversationId: undefined,
+	chatController: undefined,
+	chatConversations: [],
+	chatMessages: [],
+	chatSources: [],
+	chatStatus: undefined,
+	chatStreaming: false,
 	knowledgeBases: [],
 	defaultKbId: undefined,
 	activeKbId: undefined,
@@ -516,6 +575,10 @@ function applyStaticText() {
 	renderLibraryResults(state.libraryResults);
 	renderLibrarySearchStatus();
 	renderKbUi();
+	renderChatAvailability();
+	renderChatScope();
+	renderChatMessages();
+	renderChatConversations();
 }
 
 function setLanguage(language) {
@@ -660,6 +723,13 @@ function navigate(page) {
 	}
 	if (state.page === "collections" && state.kbEnabled) {
 		void loadKnowledgeBases(state.activeKbId);
+	}
+	if (state.page === "chat") {
+		renderChatAvailability();
+		renderChatScope();
+		renderChatMessages();
+		renderChatConversations();
+		void loadChatConversations();
 	}
 }
 
@@ -1046,6 +1116,378 @@ function setupUploads() {
 	});
 }
 
+function renderChatAvailability() {
+	const disabled = !state.answersEnabled;
+	show($("chat-disabled"), disabled);
+	$("chat-question").disabled = disabled;
+	$("chat-send").disabled = disabled || state.chatStreaming;
+	$("chat-scope").disabled = disabled || state.chatConversationId !== undefined;
+	const model = $("chat-model");
+	if (state.answerModel === undefined) {
+		model.textContent = "";
+		show(model, false);
+	} else {
+		model.textContent = t("chat.model", { model: state.answerModel });
+		show(model, true);
+	}
+}
+
+function renderChatScope() {
+	const select = $("chat-scope");
+	const previous = select.value || "library";
+	clear(select);
+	const library = el("option", undefined, t("chat.scopeLibrary"));
+	library.value = "library";
+	select.append(library);
+	for (const base of (state.knowledgeBases ?? []).filter((item) => item.isDefault !== true)) {
+		const option = el("option", undefined, base.name);
+		option.value = base.id;
+		select.append(option);
+	}
+	if ([...select.options].some((option) => option.value === previous)) {
+		select.value = previous;
+	}
+	select.disabled = !state.answersEnabled || state.chatConversationId !== undefined;
+}
+
+async function loadChatConversations() {
+	if (!state.answersEnabled) return;
+	try {
+		const result = await api("/api/conversations");
+		state.chatConversations = Array.isArray(result.conversations)
+			? result.conversations
+			: [];
+		renderChatConversations();
+	} catch (error) {
+		setChatStatus({ text: error.message });
+	}
+}
+
+function renderChatConversations() {
+	const container = $("chat-conversations");
+	clear(container);
+	if (state.chatConversations.length === 0) {
+		container.append(el("p", "muted", t("chat.noConversations")));
+		return;
+	}
+	for (const conversation of state.chatConversations) {
+		const button = el(
+			"button",
+			`chat-conversation${conversation.id === state.chatConversationId ? " active" : ""}`,
+			conversation.title || t("chat.untitled"),
+		);
+		button.type = "button";
+		button.addEventListener("click", () => {
+			void selectChatConversation(conversation.id);
+		});
+		container.append(button);
+	}
+}
+
+async function selectChatConversation(id) {
+	if (state.chatStreaming) return;
+	try {
+		const detail = await api(`/api/conversations/${encodeURIComponent(id)}`);
+		state.chatConversationId = detail.id;
+		state.chatMessages = Array.isArray(detail.messages) ? detail.messages : [];
+		state.chatSources = [];
+		state.chatStatus = undefined;
+		$("chat-scope").value =
+			detail.scopeKind === "collection" && detail.scopeId ? detail.scopeId : "library";
+		renderChatScope();
+		renderChatMessages();
+		renderChatConversations();
+		setChatStatus(undefined);
+	} catch (error) {
+		setChatStatus({ text: error.message });
+	}
+}
+
+function newChat() {
+	if (state.chatController !== undefined) state.chatController.abort();
+	state.chatConversationId = undefined;
+	state.chatMessages = [];
+	state.chatSources = [];
+	state.chatStatus = undefined;
+	state.chatStreaming = false;
+	renderChatAvailability();
+	renderChatScope();
+	renderChatMessages();
+	renderChatConversations();
+	setChatStatus(undefined);
+	$("chat-question").focus();
+}
+
+function setChatStatus(status) {
+	state.chatStatus = status;
+	const node = $("chat-status");
+	if (status === undefined) node.textContent = "";
+	else if (status.key !== undefined) node.textContent = t(status.key, status.vars);
+	else node.textContent = status.text ?? "";
+}
+
+function renderChatMessages() {
+	const container = $("chat-messages");
+	clear(container);
+	if (state.chatMessages.length === 0) {
+		container.append(el("p", "muted chat-empty", t("chat.empty")));
+		return;
+	}
+	for (const message of state.chatMessages) {
+		container.append(renderChatMessage(message));
+	}
+	container.scrollTop = container.scrollHeight;
+}
+
+function renderChatMessage(message) {
+	const article = el("article", `chat-message ${message.role}`);
+	const header = el("div", "chat-message-head");
+	header.append(
+		el(
+			"span",
+			"chat-role",
+			message.role === "user" ? t("chat.you") : t("chat.assistant"),
+		),
+	);
+	if (message.model) header.append(el("span", "muted", message.model));
+	article.append(header);
+
+	const content = el("div", "chat-content");
+	renderMessageText(content, message.content ?? "", message.citations ?? []);
+	article.append(content);
+
+	if (message.role === "assistant" && message.status === "insufficient_evidence") {
+		const warning = message.error?.message ?? t("chat.insufficient");
+		if (!String(message.content ?? "").includes(warning)) {
+			article.append(el("div", "warnings", warning));
+		}
+	}
+	if (message.role === "assistant" && message.status === "failed") {
+		article.append(
+			el(
+				"div",
+				"errors",
+				t("chat.error", { message: message.error?.message ?? t("library.unknownError") }),
+			),
+		);
+	}
+	if (message.role === "assistant" && message.status === "canceled") {
+		article.append(el("div", "muted", t("chat.canceled")));
+	}
+	if (Array.isArray(message.citations) && message.citations.length > 0) {
+		article.append(renderChatSources(message.citations));
+	}
+	return article;
+}
+
+function renderMessageText(container, text, citations) {
+	clear(container);
+	const byOrdinal = new Map((citations ?? []).map((citation) => [citation.ordinal, citation]));
+	const parts = String(text).split(/(\[\d{1,3}\])/g);
+	for (const part of parts) {
+		if (part.length === 0) continue;
+		const match = /^\[(\d{1,3})\]$/.exec(part);
+		const citation = match === null ? undefined : byOrdinal.get(Number(match[1]));
+		if (citation === undefined) {
+			container.append(document.createTextNode(part));
+			continue;
+		}
+		const chip = el(
+			"button",
+			"citation-chip",
+			`[${citation.ordinal}]`,
+		 );
+		chip.type = "button";
+		chip.title = `${citation.title} · ${t("chat.page", {
+			start: citation.pageStart,
+			end: citation.pageEnd,
+		})}`;
+		chip.addEventListener("click", () => openCitation(citation));
+		container.append(chip);
+	}
+}
+
+function renderChatSources(citations) {
+	const details = el("details", "chat-sources");
+	details.append(el("summary", undefined, `${t("chat.sources")} (${citations.length})`));
+	for (const citation of citations) {
+		const card = el("div", "chat-source");
+		card.append(el("strong", undefined, `[${citation.ordinal}] ${citation.title}`));
+		const meta = [t("chat.page", { start: citation.pageStart, end: citation.pageEnd })];
+		if (citation.sectionPath) meta.push(citation.sectionPath);
+		card.append(el("span", "muted", meta.join(" · ")));
+		card.append(el("p", "chat-quote", citation.quote));
+		if (citation.fileId) {
+			const link = el("a", undefined, t("chat.openPdf"));
+			link.href = `/api/files/${encodeURIComponent(citation.fileId)}#page=${citation.pageStart}`;
+			link.target = "_blank";
+			link.rel = "noopener";
+			card.append(link);
+		}
+		details.append(card);
+	}
+	return details;
+}
+
+function openCitation(citation) {
+	if (!citation.fileId) return;
+	window.open(
+		`/api/files/${encodeURIComponent(citation.fileId)}#page=${citation.pageStart}`,
+		"_blank",
+		"noopener",
+	);
+}
+
+async function sendChat(event) {
+	event.preventDefault();
+	if (!state.answersEnabled || state.chatStreaming) return;
+	const question = $("chat-question").value.trim();
+	if (question.length === 0) return;
+	const scopeValue = $("chat-scope").value || "library";
+	const scope =
+		scopeValue === "library"
+			? { kind: "library" }
+			: { kind: "collection", knowledgeBaseId: scopeValue };
+
+	state.chatStreaming = true;
+	renderChatAvailability();
+	show($("chat-stop"), true);
+	$("chat-send").disabled = true;
+	$("chat-question").value = "";
+	const userMessage = {
+		role: "user",
+		content: question,
+		status: "complete",
+		citations: [],
+	};
+	const assistantMessage = {
+		role: "assistant",
+		content: "",
+		status: "running",
+		citations: [],
+	};
+	state.chatMessages.push(userMessage, assistantMessage);
+	renderChatMessages();
+	setChatStatus({ key: "chat.thinking" });
+
+	const controller = new AbortController();
+	state.chatController = controller;
+	try {
+		const response = await fetch("/api/chat/stream", {
+			method: "POST",
+			credentials: "same-origin",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				question,
+				scope,
+				...(state.chatConversationId === undefined
+					? {}
+					: { conversationId: state.chatConversationId }),
+			}),
+			signal: controller.signal,
+		});
+		if (!response.ok) {
+			const text = await response.text();
+			let message = t("request.failed", { status: response.status });
+			try {
+				message = JSON.parse(text)?.error ?? message;
+			} catch {
+				// keep the status message
+			}
+			throw new Error(message);
+		}
+		await consumeChatStream(response, assistantMessage);
+	} catch (error) {
+		if (error?.name === "AbortError") {
+			assistantMessage.status = "canceled";
+			setChatStatus({ key: "chat.canceled" });
+		} else {
+			assistantMessage.status = "failed";
+			assistantMessage.error = { message: error.message };
+			setChatStatus({ text: error.message });
+		}
+		renderChatMessages();
+	} finally {
+		state.chatStreaming = false;
+		state.chatController = undefined;
+		show($("chat-stop"), false);
+		renderChatAvailability();
+		$("chat-send").disabled = !state.answersEnabled;
+	}
+}
+
+async function consumeChatStream(response, assistantMessage) {
+	if (response.body === null) throw new Error("The stream was empty");
+	const reader = response.body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = "";
+	for (;;) {
+		const { value, done } = await reader.read();
+		if (done) break;
+		buffer += decoder.decode(value, { stream: true });
+		let boundary = buffer.indexOf("\n\n");
+		while (boundary >= 0) {
+			const block = buffer.slice(0, boundary);
+			buffer = buffer.slice(boundary + 2);
+			handleChatEvent(block, assistantMessage);
+			boundary = buffer.indexOf("\n\n");
+		}
+	}
+}
+
+function handleChatEvent(block, assistantMessage) {
+	let eventName = "message";
+	const dataLines = [];
+	for (const line of block.split(/\r?\n/)) {
+		if (line.startsWith("event:")) eventName = line.slice(6).trim();
+		else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+	}
+	if (dataLines.length === 0) return;
+	let data;
+	try {
+		data = JSON.parse(dataLines.join("\n"));
+	} catch {
+		return;
+	}
+	if (eventName === "start") {
+		state.chatConversationId = data.conversationId;
+		state.chatSources = Array.isArray(data.sources) ? data.sources : [];
+		renderChatScope();
+		setChatStatus({ key: "chat.streaming" });
+		return;
+	}
+	if (eventName === "delta") {
+		assistantMessage.content = `${assistantMessage.content ?? ""}${data.text ?? ""}`;
+		renderChatMessages();
+		return;
+	}
+	if (eventName === "done") {
+		const result = data.result ?? data;
+		assistantMessage.content = result.answer ?? "";
+		assistantMessage.status =
+			result.status === "answered" ? "complete" : "insufficient_evidence";
+		assistantMessage.citations = result.citations ?? [];
+		assistantMessage.model = result.model;
+		assistantMessage.error =
+			result.status === "answered"
+				? undefined
+				: { message: result.reason ?? t("chat.insufficient") };
+		setChatStatus(undefined);
+		renderChatMessages();
+		void loadChatConversations();
+		return;
+	}
+	if (eventName === "error") {
+		assistantMessage.status = "failed";
+		assistantMessage.error = {
+			message: data.error?.message ?? t("library.unknownError"),
+		};
+		setChatStatus({ text: assistantMessage.error.message });
+		renderChatMessages();
+	}
+}
+
+
 function setKbStatus(status) {
 	state.kbStatus = status;
 	updateKbStatus();
@@ -1134,6 +1576,7 @@ async function loadKnowledgeBases(preferredId) {
 		}
 		renderSidebarCollections();
 		renderKbSelect();
+		renderChatScope();
 		if (state.page === "dashboard") renderDashboard();
 		if (state.activeKbId === undefined) {
 			state.kbDetail = undefined;
@@ -1362,6 +1805,8 @@ function applySession(session) {
 	state.authMessage = undefined;
 	state.kbEnabled = session.knowledgeBasesEnabled === true;
 	state.embeddingEnabled = session.embeddingEnabled === true;
+	state.answersEnabled = session.answersEnabled === true;
+	state.answerModel = session.answerModel;
 	renderSessionState();
 	show($("auth-card"), false);
 	for (const button of document.querySelectorAll(".nav-item[data-page]")) {
@@ -1375,6 +1820,10 @@ function applySession(session) {
 	if (state.kbEnabled) {
 		void loadKnowledgeBases();
 		void loadKbTasks();
+	}
+	if (state.answersEnabled) {
+		renderChatAvailability();
+		void loadChatConversations();
 	}
 }
 
@@ -2073,6 +2522,18 @@ $("kb-search-form").addEventListener("submit", async (event) => {
 	} finally {
 		button.disabled = false;
 	}
+});
+
+$("chat-new").addEventListener("click", newChat);
+$("chat-form").addEventListener("submit", sendChat);
+$("chat-stop").addEventListener("click", () => {
+	if (state.chatController === undefined) return;
+	setChatStatus({ key: "chat.stopping" });
+	state.chatController.abort();
+});
+$("chat-scope").addEventListener("change", () => {
+	if (state.chatConversationId !== undefined) return;
+	state.chatSources = [];
 });
 
 boot();

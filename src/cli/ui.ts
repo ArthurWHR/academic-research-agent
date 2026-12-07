@@ -2,6 +2,8 @@
 
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
+import { AnswerService } from "../answer/answer-service.ts";
+import { PiChatModel } from "../answer/pi-chat-model.ts";
 import { displayPath, loadConfig } from "../config.ts";
 import { NodePdfFetcher } from "../download/fetch-pdf.ts";
 import { cleanupStaleParts } from "../download/maintenance.ts";
@@ -190,6 +192,32 @@ const downloads = new DownloadService({
 });
 const searcher = createSearchService(config);
 
+let answers: AnswerService | undefined;
+if (config.answer !== undefined) {
+	try {
+		const model = new PiChatModel({
+			providerId: config.answer.providerId,
+			modelId: config.answer.modelId,
+		});
+		answers = new AnswerService({
+			retrieval: retriever,
+			knowledgeBases: knowledgeBase,
+			conversations: store.conversations,
+			model,
+			topK: config.answer.topK,
+			maxContextChars: config.answer.maxContextChars,
+			maxTokens: config.answer.maxTokens,
+			timeoutMs: config.answer.timeoutMs,
+			temperature: config.answer.temperature,
+		});
+		store.conversations.markRunningInterrupted();
+	} catch (error) {
+		console.warn(
+			`[answer] disabled: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+}
+
 let server: UiServerHandle | undefined;
 for (let offset = 0; offset < 10; offset += 1) {
 	try {
@@ -201,6 +229,7 @@ for (let offset = 0; offset < 10; offset += 1) {
 			enqueueParse,
 			knowledgeBases: knowledgeBase,
 			retriever,
+			...(answers === undefined ? {} : { answers }),
 			tasks: store.tasks,
 			manifest,
 			config,
@@ -225,6 +254,13 @@ console.log(`  database: ${displayPath(config.dbPath)}`);
 console.log(
 	`  embeddings: ${
 		embeddingProvider === undefined ? "off (keyword retrieval only)" : embeddingProvider.model
+	}`,
+);
+console.log(
+	`  answers: ${
+		answers === undefined || config.answer === undefined
+			? "off"
+			: `${config.answer.providerId}/${config.answer.modelId}`
 	}`,
 );
 if (proxy !== undefined) {

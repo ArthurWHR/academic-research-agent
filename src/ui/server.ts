@@ -11,6 +11,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AppConfig } from "../config.ts";
 import { displayPath } from "../config.ts";
+import { AnswerError, type AnswerService } from "../answer/answer-service.ts";
+import type { AnswerScope, AnswerStreamEvent } from "../domain/answer.ts";
 import type { DownloadCandidate, DownloadEvent, DownloadPlan, DownloadResult, DownloadSummary } from "../domain/download.ts";
 import { DownloadPathError, fileIdFor, fromPosixRelative } from "../domain/download-path.ts";
 import type { KnowledgeBasePaper } from "../domain/knowledge-base.ts";
@@ -66,6 +68,7 @@ export interface UiServerOptions {
 	readonly enqueueParse?: (fileId: string, options?: { readonly force?: boolean }) => void;
 	readonly knowledgeBases?: KnowledgeBaseService;
 	readonly retriever?: HybridRetriever;
+	readonly answers?: AnswerService;
 	readonly tasks?: TaskRepository;
 	readonly port?: number;
 	readonly host?: "127.0.0.1";
@@ -225,6 +228,8 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 				concurrency: options.config.downloadConcurrency,
 				knowledgeBasesEnabled: options.knowledgeBases !== undefined,
 				embeddingEnabled: options.knowledgeBases?.embeddingEnabled ?? false,
+				answersEnabled: options.answers !== undefined,
+				...(options.answers === undefined ? {} : { answerModel: options.answers.modelName }),
 				...(options.knowledgeBases?.embeddingModel === undefined
 					? {}
 					: { embeddingModel: options.knowledgeBases.embeddingModel }),
@@ -295,6 +300,41 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 
 		if (pathname === "/api/tasks" && method === "GET") {
 			handleTasks(url, response);
+			return;
+		}
+
+		if (pathname === "/api/conversations" && method === "GET") {
+			const answers = requireAnswers();
+			sendJson(response, 200, { conversations: answers.listConversations() });
+			return;
+		}
+
+		if (pathname === "/api/chat" && method === "POST") {
+			await handleChat(request, response);
+			return;
+		}
+
+		if (pathname === "/api/chat/stream" && method === "POST") {
+			await handleChatStream(request, response);
+			return;
+		}
+
+		const conversationDelete = /^\/api\/conversations\/([^/]+)\/delete$/.exec(pathname);
+		if (conversationDelete !== null && method === "POST") {
+			const answers = requireAnswers();
+			const removed = answers.removeConversation(decodeURIComponent(conversationDelete[1] ?? ""));
+			sendJson(response, 200, { removed });
+			return;
+		}
+
+		const conversationDetail = /^\/api\/conversations\/([^/]+)$/.exec(pathname);
+		if (conversationDetail !== null && method === "GET") {
+			const answers = requireAnswers();
+			const detail = answers.getConversation(
+				decodeURIComponent(conversationDetail[1] ?? ""),
+			);
+			if (detail === undefined) throw new HttpProblem(404, "Conversation not found");
+			sendJson(response, 200, detail);
 			return;
 		}
 
@@ -499,6 +539,13 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 		return options.retriever;
 	}
 
+	function requireAnswers(): AnswerService {
+		if (options.answers === undefined) {
+			throw new HttpProblem(501, "Answer generation is not configured");
+		}
+		return options.answers;
+	}
+
 	function knowledgeBaseProblem(error: unknown): never {
 		if (error instanceof KnowledgeBaseError) throw new HttpProblem(error.status, error.message);
 		throw error;
@@ -655,6 +702,108 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 		});
 	}
 
+
+	async function handleChat(
+		request: IncomingMessage,
+		response: ServerResponse,
+	): Promise<void> {
+		const answers = requireAnswers();
+		const input = answerInput(bodyRecord(await readJson(request)));
+		try {
+			const result = await answers.answer(input);
+			sendJson(response, 200, result);
+		} catch (error) {
+			answerProblem(error);
+		}
+	}
+
+	async function handleChatStream(
+		request: IncomingMessage,
+		response: ServerResponse,
+	): Promise<void> {
+		const answers = requireAnswers();
+		const input = answerInput(bodyRecord(await readJson(request)));
+		response.writeHead(200, {
+			"content-type": "text/event-stream; charset=utf-8",
+			"cache-control": "no-cache, no-transform",
+			connection: "keep-alive",
+			"x-accel-buffering": "no",
+		});
+		response.flushHeaders?.();
+		const controller = new AbortController();
+		response.on("close", () => controller.abort());
+		const send = (event: AnswerStreamEvent): void => {
+			if (response.writableEnded || response.destroyed) return;
+			try {
+				response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+			} catch {
+				// The client went away; the abort path will persist the canceled message.
+			}
+		};
+		try {
+			for await (const event of answers.stream({ ...input, signal: controller.signal })) {
+				send(event);
+			}
+		} catch (error) {
+			if (error instanceof AnswerError) {
+				send({
+					type: "error",
+					error: {
+						code: error.code,
+						message: error.message,
+						retryable: error.retryable,
+					},
+				});
+			} else {
+				send({
+					type: "error",
+					error: {
+						code: "answer_failed",
+						message: error instanceof Error ? error.message : String(error),
+						retryable: true,
+					},
+				});
+			}
+		} finally {
+			if (!response.writableEnded && !response.destroyed) response.end();
+		}
+	}
+
+	function answerInput(body: Record<string, unknown>) {
+		const question = requiredString(body.question, "question", 1, 2_000);
+		const conversationId =
+			body.conversationId === undefined || body.conversationId === null
+				? undefined
+				: requiredString(body.conversationId, "conversationId", 1, 64);
+		const scopeValue = bodyRecord(body.scope);
+		const kind = scopeValue.kind;
+		if (kind !== "library" && kind !== "collection") {
+			throw new HttpProblem(400, "scope.kind must be library or collection");
+		}
+		const knowledgeBaseId =
+			scopeValue.knowledgeBaseId === undefined || scopeValue.knowledgeBaseId === null
+				? undefined
+				: requiredString(scopeValue.knowledgeBaseId, "scope.knowledgeBaseId", 1, 64);
+		if (kind === "collection" && knowledgeBaseId === undefined) {
+			throw new HttpProblem(400, "scope.knowledgeBaseId is required for a collection");
+		}
+		const scope: AnswerScope = {
+			kind,
+			...(knowledgeBaseId === undefined ? {} : { knowledgeBaseId }),
+		};
+		return {
+			question,
+			...(conversationId === undefined ? {} : { conversationId }),
+			scope,
+		};
+	}
+
+	function answerProblem(error: unknown): never {
+		if (error instanceof AnswerError) {
+			throw new HttpProblem(error.status, error.message);
+		}
+		throw error;
+	}
 
 	async function handleSearch(
 		request: IncomingMessage,

@@ -18,6 +18,16 @@ export interface EmbeddingSettings {
 	readonly maxAttempts: number;
 }
 
+export interface AnswerSettings {
+	readonly providerId: string;
+	readonly modelId: string;
+	readonly topK: number;
+	readonly maxContextChars: number;
+	readonly maxTokens: number;
+	readonly timeoutMs: number;
+	readonly temperature: number;
+}
+
 export interface AppConfig {
 	readonly openAlexBaseUrl: string;
 	readonly openAlexMailto?: string;
@@ -31,6 +41,7 @@ export interface AppConfig {
 	readonly dbPath: string;
 	readonly parseMaxPages: number;
 	readonly embedding?: EmbeddingSettings;
+	readonly answer?: AnswerSettings;
 	readonly downloadRoot: string;
 	readonly downloadConcurrency: number;
 	readonly downloadMaxBytes: number;
@@ -76,6 +87,28 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 					timeoutMs: intEnv(env.RESEARCH_EMBEDDING_TIMEOUT_MS, 30_000, 1_000, 300_000),
 					maxAttempts: intEnv(env.RESEARCH_EMBEDDING_MAX_ATTEMPTS, 3, 1, 10),
 				};
+	const answerProviderId =
+		env.RESEARCH_ANSWER_PROVIDER?.trim() ??
+		env.RESEARCH_PROVIDER?.trim() ??
+		"opencode-go";
+	const answerModelDefault =
+		answerProviderId === "opencode-go"
+			? "deepseek-v4.1-flash"
+			: answerProviderId === "deepseek"
+				? "deepseek-flash"
+				: "claude-sonnet-5-5";
+	const answer: AnswerSettings = {
+		providerId: answerProviderId.length === 0 ? "opencode-go" : answerProviderId,
+		modelId:
+			env.RESEARCH_ANSWER_MODEL?.trim() ||
+			env.RESEARCH_MODEL?.trim() ||
+			answerModelDefault,
+		topK: intEnv(env.RESEARCH_ANSWER_TOP_K, 10, 1, 20),
+		maxContextChars: intEnv(env.RESEARCH_ANSWER_MAX_CONTEXT_CHARS, 12_000, 2_000, 50_000),
+		maxTokens: intEnv(env.RESEARCH_ANSWER_MAX_TOKENS, 1_200, 256, 8_192),
+		timeoutMs: intEnv(env.RESEARCH_ANSWER_TIMEOUT_MS, 60_000, 10_000, 300_000),
+		temperature: floatEnv(env.RESEARCH_ANSWER_TEMPERATURE, 0.2, 0, 2),
+	};
 	return {
 		openAlexBaseUrl:
 			openAlexBaseUrl === undefined || openAlexBaseUrl.length === 0
@@ -102,6 +135,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 				: path.resolve(expandHome(dbPathRaw)),
 		parseMaxPages: intEnv(env.RESEARCH_PARSE_MAX_PAGES, 500, 1, 5_000),
 		...(embedding === undefined ? {} : { embedding }),
+		answer,
 		downloadRoot:
 			downloadRoot === undefined || downloadRoot.length === 0
 				? path.resolve("downloads")
@@ -145,6 +179,18 @@ function optionalIntEnv(value: string | undefined, min: number, max: number): nu
 	const parsed = Number(value);
 	if (!Number.isFinite(parsed)) return undefined;
 	return Math.min(max, Math.max(min, Math.trunc(parsed)));
+}
+
+function floatEnv(
+	value: string | undefined,
+	fallback: number,
+	min: number,
+	max: number,
+): number {
+	if (value === undefined || value.trim().length === 0) return fallback;
+	const parsed = Number(value);
+	if (!Number.isFinite(parsed)) return fallback;
+	return Math.min(max, Math.max(min, parsed));
 }
 
 /** Node does not expand `~`; do it for the one path-shaped setting we expose. */
