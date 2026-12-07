@@ -200,6 +200,8 @@ npm ci
 
 Put these in `.env.local` at the repository root. It is git-ignored and loaded automatically by `npm run agent`, `npm run search`, and `npm run ui`; `.env.example` is the committed template. Shell variables set explicitly take precedence over the file.
 
+The models and parameters currently used on the development machine are recorded in [docs/current-setup.md](docs/current-setup.md), including the local Ollama `bge-m3` embedding setup and the recovery steps for a new machine.
+
 ## Providers
 
 - **OpenAlex** is always enabled and needs no key. It returns DOIs, OpenAlex IDs, PubMed IDs, reconstructed abstracts, citation counts, topics, and open-access PDF links. `OPENALEX_MAILTO` moves requests into its polite pool. Since 2026 OpenAlex charges a shared daily budget to unkeyed callers (per network IP), which commonly surfaces as HTTP 429; set `OPENALEX_API_KEY` from <https://openalex.org/settings/api> to get a separate daily budget.

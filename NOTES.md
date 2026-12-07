@@ -3,6 +3,8 @@
 本文件是给后续会话和开发者看的交接笔记，补充 README 没有展开的部分。
 项目当前实现 phase 1（论文搜索）、phase 2（PDF 下载 + 本地 Web UI）、phase 3（SQLite、Library、持久化搜索快照、PDF 解析、Chunk 入库、通用任务表与 worker 解析）、phase 4（知识库、Embedding、索引任务、FTS5 + 向量混合检索）以及本地优先工作台（多文件 PDF 上传、自动索引、内置 My Library、左侧导航 + 右侧工作区）。带引用的问答（Phase 5）尚未实现。
 
+当前开发机器的模型、服务和参数快照见 [docs/current-setup.md](docs/current-setup.md)。真实 key 只在 `.env.local`，不提交。
+
 ## 分层与依赖方向
 
 依赖严格单向向下。domain 和 search 核心不 import Pi。

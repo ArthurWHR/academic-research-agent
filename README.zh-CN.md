@@ -198,6 +198,8 @@ npm ci
 
 把这些写进仓库根目录的 `.env.local`。该文件被 git 忽略，由 `npm run agent`、`npm run search` 和 `npm run ui` 自动加载；`.env.example` 是提交到仓库的模板。显式设置的 shell 变量优先于文件中的值。
 
+当前开发机器实际使用的模型与参数记录在 [docs/current-setup.md](docs/current-setup.md)，包括本地 Ollama `bge-m3` 的 Embedding 配置和换设备恢复步骤。
+
 ## 数据源
 
 - **OpenAlex** 始终启用，无需 key。它返回 DOI、OpenAlex ID、PubMed ID、重建的摘要、引用数、主题和开放获取 PDF 链接。`OPENALEX_MAILTO` 让请求进入礼貌池。2026 年起 OpenAlex 对无 key 调用者按网络 IP 共享每日额度，常见表现是 HTTP 429；配置 `OPENALEX_API_KEY`（<https://openalex.org/settings/api>）可获得独立额度。
